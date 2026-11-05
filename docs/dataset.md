@@ -1,15 +1,21 @@
 # REES46 Dataset Acquisition and Profile
 
-**Status:** Phase 0 environment audit complete; source profiling is blocked until the two CSVs are acquired.
-**Last checked:** 2026-11-05 (environment rechecked after Antigravity review)
+**Status:** Phase 0 full-file profile run; user overlap and 0.1% hash sample profiled. Product/category/brand cross-month overlap and final machine/resource record remain to be completed.
+**Last checked:** 2026-11-05
 
 ## Planned source
 
 - Dataset: REES46 multi-category behavior data, with the October 2019 and November 2019 files only.
 - Expected files: `2019-Oct.csv` and `2019-Nov.csv`.
 - Source: [Kaggle dataset](https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store); [REES46 datasets page](https://rees46.com/en/datasets).
-- Local location: not acquired. Expected local destination: `data/raw/` (ignored by Git).
-- Source URL/version, license/attribution, acquisition date, byte sizes, and SHA-256 checksums: pending acquisition.
+- Local location: `data/raw/` (ignored by Git); raw CSVs and downloaded ZIP archives are local only and not committed.
+- Acquisition: downloaded from Kaggle on 2026-11-05 using the authenticated Kaggle CLI; extracted the two CSV files.
+- Dataset license shown by Kaggle CLI: `copyright-authors`; retain source attribution.
+
+| File | Source bytes (Kaggle) | Extracted bytes | SHA-256 |
+|---|---:|---:|---|
+| `2019-Oct.csv` | 5,668,612,855 | 5,668,612,855 | `fedd938409b5f836ec89b39c861b13dad99fc7cd9beb1fddd97a2d50488b5b80` |
+| `2019-Nov.csv` | 9,006,762,395 | 9,006,762,395 | `addd9a27ed99abdece368019ebfba19568972c7fcbe949db3484aab8a3bcffec` |
 
 ## Phase 0 environment audit
 
@@ -39,13 +45,34 @@ Record the Spark version and exact expression in the run manifest. The 0.1% pilo
 
 ## Data profile and processing record
 
-Not yet run. The following remain pending until both source files are acquired:
+Profile run: `scripts/profile_rees46.py` with `.venv/bin/python`, OpenJDK 17, Spark `local[2]`, 4 GiB driver memory, 32 shuffle partitions, UTC session timezone. The complete machine-readable output is at the ignored local path `data/generated/profiles/phase0-rees46.json`.
 
-- file headers, bytes, checksums, event-time ranges, and source row counts;
-- explicit UTC timestamp parsing using `yyyy-MM-dd HH:mm:ss z` and parse-failure reconciliation;
-- event-type, null, invalid-price, identifier-cardinality, and interaction-skew profiles;
-- October/November user, item, category, and brand overlap and cold-start coverage;
-- the sampled row/user counts and ALS graph diagnostics;
-- derived Parquet locations, row-count reconciliation, and run manifest.
+| Measure | October | November |
+|---|---:|---:|
+| Rows | 42,448,764 | 67,501,979 |
+| Timestamp range UTC | 2019-10-01 00:00:00 – 2019-10-31 23:59:59 | 2019-11-01 00:00:00 – 2019-11-30 23:59:59 |
+| Bad/unparsed timestamps | 0 | 0 |
+| Null or nonnumeric prices | 0 | 0 |
+| Negative prices | 0 | 0 |
+| Null users | 0 | 0 |
+| Null category codes | 13,515,609 (31.8%) | 21,898,171 (32.4%) |
+| Null brands | 6,113,008 (14.4%) | 9,218,235 (13.7%) |
+| Events by type (view / cart / purchase) | 40,779,399 / 926,516 / 742,849 | 63,556,110 / 3,028,930 / 916,939 |
+| Approx. unique users | 2,997,758 | 3,665,069 |
+| Approx. unique products | 169,543 | 188,102 |
+| Approx. unique categories | 125 | 128 |
+| Approx. unique brands | 3,679 | 4,328 |
+| Rows selected by 0.1% hash | 40,709 | 65,628 |
+| Approx. selected users | 3,024 | 3,688 |
+| Sample events/user p50, p90, p99 | 4, 35, 123 | 5, 43, 182 |
+| Sample events/item p50, p90, p99 | 2, 6, 31 | 2, 8, 40 |
+
+Exact distinct-user counts and exact shared users from the Spark join: October 3,022,290; November 3,696,117; shared 1,401,758. Approximate cardinalities are explicitly labeled; the per-user/item percentiles describe selected rows only.
+
+Still pending in Phase 0:
+
+- October/November item, category, and brand overlap and their cold-start coverage;
+- additional ALS graph diagnostics needed to decide whether the 0.1% pilot can support an ALS run;
+- a refreshed resource check and any further profiling needed before Phase 1 materialization.
 
 Raw CSVs and generated Parquet must remain untracked under ignored local data paths. No source data has been downloaded, profiled, transformed, or committed.

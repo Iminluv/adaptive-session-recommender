@@ -1,7 +1,7 @@
 <!-- /autoplan restore point: "/Users/iminluv/Vscode/Bigdata/.gstack/tmp/autoplan/feature-streaming-vertical-slice-autoplan-restore-20261104-225230.md" -->
 # Week 3 Implementation Plan: Member 1
 
-**Status:** Phase 0 environment audit documented; readiness gate blocked pending source CSV acquisition. Java 17 and project Python dependencies are present. Phase 1 has not started. ALS cohort choice remains open before interpreting model metrics.
+**Status:** Both CSVs acquired and full-file profile run. Phase 0 remains in progress pending item/category/brand overlap and final capacity checks; Phase 1 has not started. ALS cohort choice remains open before interpreting model metrics.
 **Branch:** `feature/w3-member1-batch-eval` (isolated task branch created from `main` or `feature/streaming-vertical-slice`; never develop directly on the G2 gate branch)
 **Owner:** Member 1
 **Review partners:** Member 3 for recommendation evaluation; Member 2 for shared Spark benchmark work. These are the ownership assumptions from the team plan; no work or review from either member is treated as confirmed.
@@ -179,11 +179,11 @@ Benchmark execution:
 
 ### Phase 0 — environment/source audit (2026-11-05)
 
-**Completed:** checked the active branch and preserved unrelated working-tree changes; checked for expected CSV files; checked free disk and OS architecture; corrected the first-pass default-shell checks by verifying the Homebrew JDK and project `.venv`; confirmed the Makefile runtime paths; created `docs/dataset.md` to record the source and audit.
+**Completed:** checked the active branch and preserved unrelated working-tree changes; acquired and extracted the two exact Kaggle files; recorded file sizes/checksums; refreshed free disk and OS architecture; verified the Homebrew JDK and project `.venv`; ran the full-file Spark profile and 0.1% user-hash sample profile; saved local machine-readable output and summarized it in `docs/dataset.md`.
 
 **Observed:** 88 GiB free at the repository path; Apple Silicon `arm64`; system Python is 3.11.9; Homebrew OpenJDK 17.0.21.0.2 is present; `.venv` has PySpark 3.5.8, PyArrow 18.1.0, and NumPy 1.26.4; Makefile points to the project interpreter and JDK; neither expected CSV is present under the repository's `data/` directory or root.
 
-**Gate:** BLOCKED pending the two source CSVs. No source profiling, download, or CSV materialization has occurred. Phase 1 has not started. Required to resume Phase 0: acquire both planned CSV files, refresh free-disk measurement, and run the documented profile using the configured project environment. The ALS cohort decision is needed before evaluating ALS metrics, but does not block source acquisition/profile work.
+**Gate:** IN PROGRESS. Full row counts, timestamp ranges, null/price checks, event types, approximate cardinalities, sample event/user/item profiles, and exact user overlap are recorded. Item/category/brand overlap, cold-start coverage for those dimensions, and final capacity review remain. No Parquet materialization or Phase 1 work has started. The ALS cohort decision is needed before evaluating ALS metrics, but does not block the remaining Phase 0 profile.
 
 **Review checkpoint:** Antigravity's review of commit `13ce69a` found environment-scope corrections and a misplaced handoff item. Those corrections are recorded in a follow-up Phase 0 commit; wait for the user's next order before Phase 1.
 
