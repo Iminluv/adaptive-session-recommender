@@ -195,6 +195,14 @@ Benchmark execution:
 
 **Remaining before Phase 1 gate:** resolve documentation issues raised by the Phase 0 review, record resulting output/disk metrics, and review conversion design. No recommendation evaluation or benchmarks have started.
 
+### Phase 3 — recommendation evaluation (implementation complete; review checkpoint pending)
+
+**Implemented:** `src/adaptive_recommender/evaluation/offline.py` builds October popularity/ALS candidates with distributed ID mapping, constructs November targets without dropping null-category sessions, computes point-in-time intent via Spark windows, reranks candidates using current serving weights, and aggregates denominator-preserving metrics. `src/adaptive_recommender/evaluation/run.py` runs the bounded evaluation and emits metrics plus a run manifest. Method, sample scope, results, and limitations are in `docs/evaluation.md`.
+
+**Run:** the 1% sample completed end to end: 422,653 primary targets; 349,994 seen-item targets; 72,659 cold-item targets; 346,646 ≥5-event secondary targets. Full results are local at `data/generated/evaluation_phase3/metrics.json` and `manifest.json` (ignored, not committed).
+
+**Verification limit:** Python compilation succeeded and the bounded Spark evaluation completed. Unit tests were not added or run; no full-data evaluation, Purchase HitRate, or Time-to-Adapt run was performed. The phase implementation is ready for Antigravity review, with these limits stated.
+
 **Review checkpoint:** Antigravity's review of commit `13ce69a` found environment-scope corrections and a misplaced handoff item. Those corrections are recorded in a follow-up Phase 0 commit; wait for the user's next order before Phase 1.
 
 ## Proposed repository changes
