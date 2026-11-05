@@ -1,6 +1,6 @@
 # REES46 Dataset Acquisition and Profile
 
-**Status:** Phase 0 full-file profile run; user overlap and 0.1% hash sample profiled. Product/category/brand cross-month overlap and final machine/resource record remain to be completed.
+**Status:** Phase 0 full-file profile and Phase 1 bounded 1% conversion completed. Product/category/brand cross-month overlap remains pending.
 **Last checked:** 2026-11-05
 
 ## Planned source
@@ -29,9 +29,9 @@ Read-only checks performed on 2026-11-05:
 | Project Python | `.venv/bin/python`; PySpark 3.5.8, PyArrow 18.1.0, NumPy 1.26.4 import successfully |
 | Java | Homebrew OpenJDK 17.0.21.0.2 exists at `/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home`; direct `java -version` without `JAVA_HOME` does not locate it |
 | Project runtime configuration | `Makefile` sets `PYTHON ?= .venv/bin/python` and `JAVA_HOME ?= /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home` |
-| CSV presence | Neither expected CSV was found under the repository's `data/` directory or repository root |
+| CSV presence | Both expected CSVs are present in `data/raw/`; sizes and checksums are recorded above |
 
-The free-space figure is a point-in-time check and must be refreshed after download and before materialization. The project runtime is already present. Use the project virtual environment and the Makefile's `JAVA_HOME` setting (or export that same path in a shell) for Spark commands. The raw CSVs are the remaining Phase 0 profiling prerequisite.
+The free-space figure is a point-in-time check and must be refreshed before materialization. The project runtime and raw CSVs are present. Use the project virtual environment and the Makefile's `JAVA_HOME` setting (or export that same path in a shell) for Spark commands.
 
 ## Planned bounded sample
 
@@ -67,12 +67,24 @@ Profile run: `scripts/profile_rees46.py` with `.venv/bin/python`, OpenJDK 17, Sp
 | Sample events/user p50, p90, p99 | 4, 35, 123 | 5, 43, 182 |
 | Sample events/item p50, p90, p99 | 2, 6, 31 | 2, 8, 40 |
 
-Exact distinct-user counts and exact shared users from the Spark join: October 3,022,290; November 3,696,117; shared 1,401,758. Approximate cardinalities are explicitly labeled; the per-user/item percentiles describe selected rows only.
+Exact distinct-user counts and exact shared users from the Spark join: October 3,022,290; November 3,696,117; shared 1,401,758 (37.9% of November users are October-warm). Approximate cardinalities are explicitly labeled; the per-user/item percentiles describe selected rows only. The 0.1% sample is sparse: October sample medians are 4 events/user and 2 events/item. Do not use this pilot alone for ALS quality claims. The active-user training cohort remains undecided pending the user's choice.
+
+The source contains only `view`, `cart`, and `purchase` events; `remove_from_cart` has zero occurrences in both months. Do not synthesize remove events or treat the serving-side remove weight as observed offline evidence.
 
 Still pending in Phase 0:
 
 - October/November item, category, and brand overlap and their cold-start coverage;
-- additional ALS graph diagnostics needed to decide whether the 0.1% pilot can support an ALS run;
-- a refreshed resource check and any further profiling needed before Phase 1 materialization.
+- a refreshed resource check before any larger materialization.
 
-Raw CSVs and generated Parquet must remain untracked under ignored local data paths. No source data has been downloaded, profiled, transformed, or committed.
+## Phase 1 bounded conversion
+
+Run with `.venv/bin/python -m adaptive_recommender.batch.rees46 --output data/generated/rees46_phase1`, using `local[2]`, UTC, 32 shuffle partitions, and Spark's default driver memory. Only the 1% user-hash sample was materialized; raw full-month Parquet was not written. Both source CSVs were scanned. The output is date-partitioned Parquet under ignored `data/generated/rees46_phase1/`.
+
+| Month | Sample predicate | Sample rows | Invalid sampled rows | Approx. sampled users |
+|---|---|---:|---:|---:|
+| 2019-10 | `pmod(xxhash64(user_id), 100) = 0` | 431,209 | 0 | 30,138 |
+| 2019-11 | `pmod(xxhash64(user_id), 100) = 0` | 676,258 | 0 | 36,988 |
+
+The run manifest is in ignored `data/generated/rees46_phase1/manifests/`. Output paths and source hashes are recorded there. Spark emitted a Parquet writer memory warning about scaling row-group sizes to 95% of heap for eight writers; the conversion completed successfully. Keep the 1% bounded output as the local working data and measure disk again before increasing scale.
+
+Raw CSVs, ZIP archives, and generated Parquet/profile JSON remain local and untracked under ignored data paths. Full-month Parquet has not been materialized.

@@ -36,7 +36,7 @@ def main() -> int:
              .config("spark.driver.memory", "4g")
              .getOrCreate())
     spark.sparkContext.setLogLevel("ERROR")
-    frames = {name: profile(spark, path).cache() for name, path in FILES.items()}
+    frames = {name: profile(spark, path) for name, path in FILES.items()}
     result = {"files": {}, "sample_predicate": "pmod(xxhash64(cast(user_id AS string)), 1000) = 0"}
     for name, df in frames.items():
         row = df.agg(
@@ -62,7 +62,7 @@ def main() -> int:
         result["files"][name] = row
     oct_users = frames["october"].select("user_id").where("user_id is not null").distinct()
     nov_users = frames["november"].select("user_id").where("user_id is not null").distinct()
-    result["user_overlap_approx"] = {
+    result["user_overlap_exact"] = {
         "october": oct_users.count(), "november": nov_users.count(),
         "shared": oct_users.join(nov_users, "user_id", "inner").count(),
     }
