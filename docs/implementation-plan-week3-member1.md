@@ -107,10 +107,12 @@ The plan can progress through source acquisition, profiling, schema adaptation, 
 
 ### Phase 2: Freeze evaluation protocol
 
-The user has approved the primary ranking contract below. Record it in the run config before implementation; keep the remaining conditional decisions open:
+The user has approved the primary ranking contract below. Record it in the run config before implementation:
 
 - next-event prediction, one target item per eligible event;
-- all eligible November target events for October-warm users as the primary denominator; pure ALS-unscorable targets receive zero credit and Coverage@10 is reported; the adaptive system uses popularity fallback;
+- all eligible November target events for October-warm users are in the primary denominator, including cold-item targets; report seen-item and cold-item slices separately;
+- pure ALS-unscorable targets receive HitRate/NDCG zero and remain in the denominator; report Coverage@10;
+- the adaptive pipeline uses popularity fallback for users it cannot score and reports fallback share;
 - a secondary model diagnostic on October users with at least five October events; retain the uniform 1% hash sample for primary population metrics and coverage;
 - binary relevance for NDCG@10 and HitRate@10; with one target item, a relevance grade cancels from normalized DCG;
 - repeated products remain eligible in this next-event metric; purchase HitRate is a separate conditional slice;
@@ -141,7 +143,7 @@ Implementation steps:
 3. Order November events deterministically by UTC event time plus a documented tie-break rule, then form evaluation examples according to the approved observation unit.
 4. Construct prior-session state with native Spark cumulative windowing, not Python row-by-row iteration. Match the existing event weights (`view=1`, `cart=4`, `remove_from_cart=-3`, `purchase=5`). First aggregate weighted events into `(user_id, user_session, event_time, category_code)` timestamp buckets so equal-time events do not arbitrarily become prior to one another. Compute each category's cumulative raw score using a Spark window partitioned by user/session/category, ordered by timestamp, with `rowsBetween(unboundedPreceding, -1)`; apply the existing nonnegative tanh normalization and assemble the category state for each timestamp. Attach that prior state to all events in the current timestamp bucket. Keep static ALS rankings fixed and derive adaptive rankings from that same candidate pool to isolate reranking effect. Before reporting cross-category Time-to-Adapt, measure whether target-category items exist in the candidate pool; if not, mark those cases unreachable/undefined unless candidate expansion is separately approved.
 5. Calculate NDCG@10 and HitRate@10 using the frozen relevance protocol. Calculate Purchase HitRate@10 only on the defined purchase subset. Calculate Time-to-Adapt only on sessions satisfying the agreed dominant-interest condition.
-6. Keep the primary denominator fixed to all eligible November targets for October-warm users. For pure ALS, assign zero Hit/NDCG when no score/list is available and report Coverage@10. For the adaptive composite, use popularity fallback for unscored cases and report fallback share. Also report the ≥5-October-event secondary diagnostic, plus seen/cold users and items, candidate coverage, and session/evaluation-example counts.
+6. Keep the primary denominator fixed to all eligible November targets for October-warm users, including targets for products absent from October. Report seen-item and cold-item slices in addition to the aggregate. For pure ALS, assign zero Hit/NDCG when no score/list is available and report Coverage@10. For the adaptive composite, use popularity fallback for unscored users and report fallback share. Also report the ≥5-October-event secondary diagnostic, plus seen/cold users, candidate coverage, and session/evaluation-example counts.
 7. Include deterministic unit tests for metric calculations, tie handling, empty targets, short rankings, duplicate recommendations, cold-start eligibility, and chronology/no-leakage.
 8. Emit machine-readable per-run JSON/CSV plus a short Markdown result table with definitions, denominators, data scope, limitations, and source commit.
 

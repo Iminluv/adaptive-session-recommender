@@ -1,6 +1,6 @@
 # REES46 Dataset Acquisition and Profile
 
-**Status:** Phase 0 full-file profile and Phase 1 bounded 1% conversion completed. Product/category/brand cross-month overlap remains pending.
+**Status:** Phase 0 full-file profile and all requested overlap checks completed; Phase 1 bounded 1% conversion completed.
 **Last checked:** 2026-11-05
 
 ## Planned source
@@ -73,8 +73,16 @@ The source contains only `view`, `cart`, and `purchase` events; `remove_from_car
 
 Still pending in Phase 0:
 
-- October/November item, category, and brand overlap and their cold-start coverage;
 - a refreshed resource check before any larger materialization.
+
+Item/category/brand overlap was subsequently computed exactly by `scripts/profile_rees46_overlap.py`; the exact counts and November cold rates are in ignored `data/generated/profiles/phase0-overlap.json`:
+
+| Dimension | October distinct | November distinct | Shared | November seen in October | November cold |
+|---|---:|---:|---:|---:|---:|
+| `product_id` | 166,794 | 190,662 | 150,580 | 79.0% | 21.0% |
+| `category_id` | 624 | 684 | 617 | 90.2% | 9.8% |
+| `category_code` | 126 | 129 | 126 | 97.7% | 2.3% |
+| `brand` | 3,445 | 4,201 | 3,343 | 79.6% | 20.4% |
 
 ## Phase 1 bounded conversion
 
@@ -86,5 +94,7 @@ Run with `.venv/bin/python -m adaptive_recommender.batch.rees46 --output data/ge
 | 2019-11 | `pmod(xxhash64(user_id), 100) = 0` | 676,258 | 0 | 36,988 |
 
 The run manifest is in ignored `data/generated/rees46_phase1/manifests/`. Output paths and source hashes are recorded there. Spark emitted a Parquet writer memory warning about scaling row-group sizes to 95% of heap for eight writers; the conversion completed successfully. Keep the 1% bounded output as the local working data and measure disk again before increasing scale.
+
+The approved evaluation contract uses all eligible November targets for October-warm users in the primary denominator, including cold-item targets. Report seen-item and cold-item results separately. Pure ALS receives zero credit when it cannot score a target and reports Coverage@10; the adaptive pipeline uses popularity fallback and reports fallback share. A separate secondary diagnostic covers October users with at least five October events.
 
 Raw CSVs, ZIP archives, and generated Parquet/profile JSON remain local and untracked under ignored data paths. Full-month Parquet has not been materialized.
