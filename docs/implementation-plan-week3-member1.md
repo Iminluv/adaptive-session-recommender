@@ -199,9 +199,9 @@ Benchmark execution:
 
 **Implemented:** `src/adaptive_recommender/evaluation/offline.py` builds October popularity/ALS candidates with distributed ID mapping, constructs November targets without dropping null-category sessions, computes point-in-time intent via Spark windows, reranks candidates using current serving weights, and aggregates denominator-preserving metrics. `src/adaptive_recommender/evaluation/run.py` runs the bounded evaluation and emits metrics plus a run manifest. Method, sample scope, results, and limitations are in `docs/evaluation.md`.
 
-**Run:** the 1% sample completed end to end: 422,653 primary targets; 349,994 seen-item targets; 72,659 cold-item targets; 346,646 ≥5-event secondary targets. Full results are local at `data/generated/evaluation_phase3/metrics.json` and `manifest.json` (ignored, not committed).
+**Run:** the 1% sample completed end to end with a 50-item ALS candidate pool retained through adaptive reranking, using `local[2]` and a 4 GiB driver. It scored 422,653 primary targets; adaptive HitRate@10/NDCG@10 are 0.0812/0.0471 overall, 0.0980/0.0569 on seen-item targets, and 0.0812/0.0470 in the ≥5-event cohort. Full results are local at `data/generated/evaluation_phase3/metrics.json` and `manifest.json` (ignored, not committed).
 
-**Verification limit:** Python compilation succeeded and the bounded Spark evaluation completed. Unit tests were not added or run; no full-data evaluation, Purchase HitRate, or Time-to-Adapt run was performed. The phase implementation is ready for Antigravity review, with these limits stated.
+**Verification:** Python compilation, three focused tests (metric math, denominator preservation, prior-intent leakage/session retention), and the bounded Spark evaluation succeeded. A first 50-candidate attempt exhausted the default driver heap; bounding execution to `local[2]` with 4 GiB completed. No full-data evaluation, Purchase HitRate, or Time-to-Adapt run was performed. The phase implementation is ready for Antigravity review, with these limits stated.
 
 **Review checkpoint:** Antigravity's review of commit `13ce69a` found environment-scope corrections and a misplaced handoff item. Those corrections are recorded in a follow-up Phase 0 commit; wait for the user's next order before Phase 1.
 

@@ -12,6 +12,7 @@ from pyspark.sql import DataFrame, Window, functions as F
 
 
 K = 10
+ALS_CANDIDATE_POOL = 50
 SESSION_WEIGHTS = {"view": 1.0, "cart": 4.0, "purchase": 5.0}
 
 
@@ -199,7 +200,7 @@ def rank_targets(targets: DataFrame, october: DataFrame, baselines: Mapping[str,
     ).drop("max_pop")
     als = baselines["als"].join(metadata, "product_id", "left")
     als_order = Window.partitionBy("user_id").orderBy(F.desc("als_score"), F.asc("product_id"))
-    als = als.withColumn("rank", F.row_number().over(als_order)).filter(F.col("rank") <= K)
+    als = als.withColumn("rank", F.row_number().over(als_order)).filter(F.col("rank") <= ALS_CANDIDATE_POOL)
     als_lists = als.groupBy("user_id").agg(F.sort_array(F.collect_list(F.struct(
         "rank", "product_id", "als_score", "category_code", "popularity_score"
     ))).alias("als_candidates"))
@@ -224,7 +225,7 @@ def rank_targets(targets: DataFrame, october: DataFrame, baselines: Mapping[str,
     return rows.select(
         "user_id", "user_session", "event_time", "target_product_id", "target_seen_in_october",
         "october_event_count", F.transform(F.col("popularity_candidates"), lambda x: x["product_id"]).alias("popularity"),
-        F.transform(F.col("als_candidates"), lambda x: x["product_id"]).alias("als"),
+        F.transform(F.slice(F.col("als_candidates"), 1, K), lambda x: x["product_id"]).alias("als"),
         adaptive_ids.alias("adaptive"),
         "adaptive_fallback",
     )

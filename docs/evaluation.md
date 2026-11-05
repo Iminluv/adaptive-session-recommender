@@ -16,21 +16,21 @@ October implicit-feedback weights: view=1, cart=3, purchase=5. ALS: rank 10, max
 
 ## Results
 
-Run: `20261105T101356Z`; config hash `72cfe4971c5905343a6228e6935b570c6695a019bb55ed2892926cec4a08dd73`. Machine-readable metrics and run manifest are local, ignored outputs at `data/generated/evaluation_phase3/metrics.json` and `manifest.json`.
+Run: latest bounded rerun after retaining 50 ALS candidates through adaptive reranking. Machine-readable metrics and run manifest are local, ignored outputs at `data/generated/evaluation_phase3/metrics.json` and `manifest.json`. ALS candidates are now kept to 50 until adaptive scoring; each displayed list is sliced to K=10 after its own ranking.
 
 | Cohort | Targets | System | HitRate@10 | NDCG@10 | Coverage@10 | Fallback share |
 |---|---:|---|---:|---:|---:|---:|
 | Primary all | 422,653 | October popularity | 0.0567 | 0.0288 | 1.0000 | — |
 | Primary all | 422,653 | Static ALS | 0.0682 | 0.0390 | 1.0000 | — |
-| Primary all | 422,653 | Adaptive | 0.0682 | 0.0407 | 1.0000 | 0.0000 |
+| Primary all | 422,653 | Adaptive | 0.0812 | 0.0471 | 1.0000 | 0.0000 |
 | Seen item | 349,994 | October popularity | 0.0685 | 0.0348 | 1.0000 | — |
 | Seen item | 349,994 | Static ALS | 0.0824 | 0.0471 | 1.0000 | — |
-| Seen item | 349,994 | Adaptive | 0.0824 | 0.0491 | 1.0000 | 0.0000 |
+| Seen item | 349,994 | Adaptive | 0.0980 | 0.0569 | 1.0000 | 0.0000 |
 | Cold item | 72,659 | All three systems | 0.0000 | 0.0000 | 1.0000 | Adaptive 0.0000 |
 | ≥5 October events | 346,646 | October popularity | 0.0528 | 0.0269 | 1.0000 | — |
 | ≥5 October events | 346,646 | Static ALS | 0.0692 | 0.0394 | 1.0000 | — |
-| ≥5 October events | 346,646 | Adaptive | 0.0692 | 0.0410 | 1.0000 | 0.0000 |
+| ≥5 October events | 346,646 | Adaptive | 0.0812 | 0.0470 | 1.0000 | 0.0000 |
 
 ## Limits and interpretation
 
-The run is on a 1% user-hash sample and must not be described as a full-dataset estimate. The 72,659 cold-item targets are unreachable for October-only item candidates and therefore score zero for all three systems; this slice is retained to expose catalog cold-start rather than hidden from the denominator. No users required adaptive popularity fallback in this sample. Time-to-Adapt and Purchase HitRate were not computed. Unit tests for the new evaluator have not been added or run. Review this implementation and the split/session semantics before treating these metrics as course-final results.
+The run is on a 1% user-hash sample and must not be described as a full-dataset estimate. The 72,659 cold-item targets are unreachable for October-only item candidates and therefore score zero for all three systems; this slice is retained to expose catalog cold-start rather than hidden from the denominator. No users required adaptive popularity fallback in this sample. Time-to-Adapt and Purchase HitRate were not computed. Focused tests for metric math, denominator preservation, and session timestamp/future-key leakage pass. Local run uses `local[2]` and a 4 GiB driver heap. Review this implementation and the split/session semantics before treating these metrics as course-final results.
