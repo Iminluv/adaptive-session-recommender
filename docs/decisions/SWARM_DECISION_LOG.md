@@ -13,6 +13,7 @@
 | **ADR-001** | Storage & Serving | F-01, F-05, F-12, F-16 | `@storage` | **Approved** | Cassandra query efficiency, tombstone elimination, and in-memory TTL caching |
 | **ADR-002** | Serving / API | F-02, F-07, F-10, F-13 | `@serving` | **Approved** | OpenAPI Pydantic response models, CORS middleware, non-blocking Kafka emission, and structured error handling |
 | **ADR-003** | DevOps / Infrastructure | F-03, F-08, F-1.5 | `@devops` | **Approved** | Cross-platform JAVA_HOME discovery, persistent volumes, and CI workflow |
+| **ADR-004** | Streaming & Real-Time Pipeline | F-5.3 | `@streaming` | **Approved** | Elimination of driver-level .collect() via worker partition streaming to Cassandra and Kafka DLQ |
 
 ---
 
@@ -87,3 +88,28 @@
   - `make check` runs syntax compilation across `src`, `api`, `tests`, `scripts` and `git diff --check` cleanly with exit code 0.
   - `make test-unit` passes all 23 unit tests with auto-discovered `JAVA_HOME`.
   - `docker compose config` validates compose configuration with `cassandra-data` and `kafka-data` volume mounts.
+
+---
+
+### [ADR-004] Elimination of Driver-Level .collect() via Worker Partition Streaming to Cassandra and Kafka DLQ
+- **Author**: `@streaming`
+- **Timestamp**: 2026-11-14T00:35:00Z
+- **Impacted Files**: `src/adaptive_recommender/streaming/session_intent.py`, `src/adaptive_recommender/streaming/stream_events.py`, `docs/decisions/SWARM_DECISION_LOG.md`
+- **Context & Problem**:
+  - **F-5.3**: In `write_session_intent_to_cassandra()`, streaming micro-batch data was collected to driver memory via `batch_df.collect()`, followed by sequential, synchronous `session.execute()` calls on the Spark driver. In high-throughput streaming workloads, this introduces severe driver Out-Of-Memory (OOM) risks and serializes writes, destroying streaming throughput.
+  - **F-5.3**: In `process_dlq_microbatch()`, invalid dead-letter queue records were similarly pulled into driver memory via `dlq_batch_df.collect()` and pushed one-by-one over a single driver `KafkaProducer`. Under sudden surges of malformed events, the driver process easily exhausts its JVM/Python heap and stalls the entire structured streaming query.
+- **Decision & Changes Made**:
+  1. **Distributed Worker-Level Cassandra Upserts (F-5.3)**:
+     - Refactored `write_session_intent_to_cassandra()` in `src/adaptive_recommender/streaming/session_intent.py` to use `batch_df.rdd.foreachPartition()`.
+     - Partition writes execute on Spark workers using chunked parameters (up to 500 records per chunk) and `cassandra.concurrent.execute_concurrent_with_args(session, stmt, chunk, concurrency=concurrency, raise_on_first_error=False)`.
+     - Replaced driver-side count accumulation with a thread-safe PySpark accumulator (`records_written_accum`), returning total upserted records without pulling any dataset rows to the driver.
+     - Added PySpark worker Python interpreter auto-discovery (`PYSPARK_PYTHON` and `PYSPARK_DRIVER_PYTHON` matching `sys.executable`) to guarantee worker subprocesses have access to `cassandra-driver`.
+  2. **Distributed Kafka DLQ Partition Streaming (F-5.3)**:
+     - Refactored `process_dlq_microbatch()` in `src/adaptive_recommender/streaming/stream_events.py` to use `dlq_batch_df.rdd.foreachPartition()` with worker-level `KafkaProducer` instances.
+     - Configured per-partition Kafka producers with batched buffering (`batch_size=16384`, `linger_ms=10`, `request_timeout_ms=3000`, `max_block_ms=3000`) and graceful socket flushing/closure in `finally` blocks.
+     - Supported native Spark Kafka streaming sink (`format("kafka")` with `select(key, to_json(struct(*)).alias("value"))`) as an alternative configurable path.
+     - Bound dead-letter count tracking to a SparkContext accumulator (`records_routed_accum`), ensuring manifests reflect accurate DLQ routing counts with O(1) driver memory complexity.
+- **Verification Evidence**:
+  - `JAVA_HOME=$(make -f Makefile -n test-unit | grep -o 'JAVA_HOME=[^ ]*' | cut -d= -f2) .venv/bin/python -m unittest discover tests/streaming` passes all 4 streaming tests.
+  - Driver `.collect()` elimination verified by testing with mock execution and verifying `batch_df.collect` is never invoked.
+  - `make check` passes git diff checks and python syntax compilation across `src/`, `api/`, `tests/`, `scripts/`.
