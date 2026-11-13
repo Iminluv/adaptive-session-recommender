@@ -24,7 +24,22 @@ CREATE TABLE IF NOT EXISTS session_intent (
   last_event_time timestamp,
   updated_at timestamp,
   PRIMARY KEY ((user_id, user_session), category_code)
-);
+) WITH default_time_to_live = 86400;
+
+-- Dedicated global popularity table to prevent arbitrary token ring scans (F-12).
+CREATE TABLE IF NOT EXISTS global_popularity (
+  bucket text,
+  rank int,
+  product_id bigint,
+  category_code text,
+  brand text,
+  event_count bigint,
+  unique_users bigint,
+  average_price double,
+  popularity_score double,
+  updated_at timestamp,
+  PRIMARY KEY ((bucket), rank)
+) WITH CLUSTERING ORDER BY (rank ASC);
 
 -- Catalog product summary statistics and global popularity scores.
 CREATE TABLE IF NOT EXISTS product_stats (

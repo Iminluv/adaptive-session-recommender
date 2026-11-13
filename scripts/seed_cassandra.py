@@ -104,11 +104,51 @@ def seed_cassandra(data_dir: Path | str = "data/generated", host: str = "localho
         )
         p_count += 1
 
+    # 3. Seed global popularity table ordered by rank (F-12)
+    gp_stmt = session.prepare(
+        """
+        INSERT INTO global_popularity (bucket, rank, product_id, category_code, brand, event_count, unique_users, average_price, popularity_score, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """
+    )
+    sorted_products = sorted(
+        raw_products,
+        key=lambda r: (
+            -round(int(r.get("event_count", 0)) / max_events, 4),
+            -int(r.get("event_count", 0)),
+            int(r["product_id"]),
+        ),
+    )
+    gp_count = 0
+    bucket = "global"
+    for rank, r in enumerate(sorted_products, start=1):
+        pid = int(r["product_id"])
+        ev_count = int(r.get("event_count", 0))
+        pop_score = round(ev_count / max_events, 4)
+        avg_price = float(r["average_price"]) if r.get("average_price") is not None else None
+        session.execute(
+            gp_stmt,
+            (
+                bucket,
+                rank,
+                pid,
+                r.get("category_code"),
+                r.get("brand"),
+                ev_count,
+                int(r.get("unique_users", 0)),
+                avg_price,
+                pop_score,
+                now,
+            ),
+        )
+        gp_count += 1
+
     cluster.shutdown()
     return {
         "status": "SUCCESS",
         "candidates_seeded": c_count,
         "products_seeded": p_count,
+        "global_popularity_seeded": gp_count,
         "keyspace": "ecommerce",
         "host": host,
         "port": port,
