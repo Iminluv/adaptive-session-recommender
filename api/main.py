@@ -3,20 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+from collections import defaultdict
 from contextlib import asynccontextmanager
 import logging
 import os
+import sys
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncGenerator
 
-from fastapi import FastAPI, HTTPException, Query, Request, status
+# Ensure src/ takes precedence for imports
+_SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from adaptive_recommender.common.logging import get_logger, setup_logging
 from adaptive_recommender.common.validation import validate_event
 from adaptive_recommender.serving.repositories import (
     BaseServingRepository,
@@ -27,7 +37,87 @@ from adaptive_recommender.serving.repositories import (
 )
 from adaptive_recommender.serving.reranker import RecommenderService
 
-logger = logging.getLogger("adaptive_recommender.api")
+logger = get_logger("adaptive_recommender.api")
+
+
+# ---------------------------------------------------------
+# Prometheus Metrics Accumulator (F-11)
+# ---------------------------------------------------------
+
+class PrometheusMetrics:
+    """Thread-safe Prometheus plain-text metrics collector."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # Key: (method, handler, status_code) -> count
+        self.request_counts: dict[tuple[str, str, str], int] = defaultdict(int)
+        # Latency samples for percentile calculations
+        self.latencies: list[float] = []
+        self.total_duration_seconds: float = 0.0
+        self.total_requests_count: int = 0
+        self.requests_in_progress: int = 0
+        self.max_latency_samples: int = 5000
+
+    def record_request(self, method: str, handler: str, status_code: int, duration_seconds: float) -> None:
+        with self._lock:
+            self.request_counts[(method, handler, str(status_code))] += 1
+            self.total_duration_seconds += duration_seconds
+            self.total_requests_count += 1
+            self.latencies.append(duration_seconds)
+            if len(self.latencies) > self.max_latency_samples:
+                self.latencies.pop(0)
+
+    def generate_metrics_text(self, storage_healthy: bool) -> str:
+        with self._lock:
+            lines: list[str] = [
+                "# HELP recommender_http_requests_total Total number of HTTP requests processed by method, handler, and status code.",
+                "# TYPE recommender_http_requests_total counter",
+            ]
+            if self.request_counts:
+                for (method, handler, status_code), count in sorted(self.request_counts.items()):
+                    safe_handler = handler.replace("\\", "\\\\").replace('"', '\\"')
+                    lines.append(
+                        f'recommender_http_requests_total{{handler="{safe_handler}",method="{method}",status="{status_code}"}} {count}'
+                    )
+            else:
+                lines.append('recommender_http_requests_total{handler="all",method="all",status="200"} 0')
+
+            lines.extend(
+                [
+                    "# HELP recommender_http_requests_in_progress Current number of HTTP requests being processed.",
+                    "# TYPE recommender_http_requests_in_progress gauge",
+                    f"recommender_http_requests_in_progress {max(0, self.requests_in_progress)}",
+                    "# HELP recommender_http_request_duration_seconds HTTP request latency summary in seconds.",
+                    "# TYPE recommender_http_request_duration_seconds summary",
+                ]
+            )
+
+            p50 = self._quantile(self.latencies, 0.5)
+            p90 = self._quantile(self.latencies, 0.9)
+            p99 = self._quantile(self.latencies, 0.99)
+            lines.append(f'recommender_http_request_duration_seconds{{quantile="0.5"}} {p50:.6f}')
+            lines.append(f'recommender_http_request_duration_seconds{{quantile="0.9"}} {p90:.6f}')
+            lines.append(f'recommender_http_request_duration_seconds{{quantile="0.99"}} {p99:.6f}')
+            lines.append(f"recommender_http_request_duration_seconds_sum {self.total_duration_seconds:.6f}")
+            lines.append(f"recommender_http_request_duration_seconds_count {self.total_requests_count}")
+
+            lines.extend(
+                [
+                    "# HELP recommender_storage_healthy Serving storage backend health status (1 = healthy, 0 = unhealthy).",
+                    "# TYPE recommender_storage_healthy gauge",
+                    f"recommender_storage_healthy {1 if storage_healthy else 0}",
+                    "",  # Trailing newline required by Prometheus text format
+                ]
+            )
+            return "\n".join(lines)
+
+    @staticmethod
+    def _quantile(values: list[float], q: float) -> float:
+        if not values:
+            return 0.0
+        sorted_vals = sorted(values)
+        idx = int(round(q * (len(sorted_vals) - 1)))
+        return sorted_vals[max(0, min(idx, len(sorted_vals) - 1))]
 
 
 # ---------------------------------------------------------
@@ -186,13 +276,36 @@ def create_app(
             producer = None
     app.state.producer = producer
 
+    # Initialize Prometheus metrics collector (F-11)
+    metrics_collector = PrometheusMetrics()
+    app.state.metrics = metrics_collector
+
     @app.middleware("http")
-    async def add_request_id(request: Request, call_next: Any) -> Any:
+    async def request_lifecycle_middleware(request: Request, call_next: Any) -> Any:
         req_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
         request.state.request_id = req_id
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = req_id
-        return response
+        metrics_collector.requests_in_progress += 1
+        start_time = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers["X-Request-ID"] = req_id
+            return response
+        except Exception:
+            status_code = 500
+            raise
+        finally:
+            duration = time.perf_counter() - start_time
+            metrics_collector.requests_in_progress = max(0, metrics_collector.requests_in_progress - 1)
+            route = request.scope.get("route")
+            handler = getattr(route, "path", None) or request.url.path
+            metrics_collector.record_request(
+                method=request.method,
+                handler=handler,
+                status_code=status_code,
+                duration_seconds=duration,
+            )
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -265,6 +378,28 @@ def create_app(
             "storage": message,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
+
+    @app.get(
+        "/metrics",
+        response_class=Response,
+        status_code=status.HTTP_200_OK,
+        responses={
+            status.HTTP_200_OK: {
+                "content": {"text/plain; version=0.0.4; charset=utf-8": {}},
+                "description": "Prometheus-compatible plain-text metrics",
+            }
+        },
+    )
+    def get_metrics() -> Response:
+        is_healthy = False
+        repo = getattr(app.state, "repo", None)
+        if repo is not None and hasattr(repo, "is_healthy"):
+            try:
+                is_healthy, _ = repo.is_healthy()
+            except Exception:
+                is_healthy = False
+        content = app.state.metrics.generate_metrics_text(storage_healthy=is_healthy)
+        return Response(content=content, media_type="text/plain; version=0.0.4; charset=utf-8")
 
     @app.get(
         "/products",
