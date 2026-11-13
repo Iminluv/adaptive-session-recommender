@@ -11,6 +11,7 @@
 | :---: | :--- | :---: | :---: | :---: | :--- |
 | **ADR-000** | Governance | Plan Baseline | `@coordinator` | **Approved** | Swarm remediation plan and integration branch initialization |
 | **ADR-001** | Storage & Serving | F-01, F-05, F-12, F-16 | `@storage` | **Approved** | Cassandra query efficiency, tombstone elimination, and in-memory TTL caching |
+| **ADR-002** | Serving / API | F-02, F-07, F-10, F-13 | `@serving` | **Approved** | OpenAPI Pydantic response models, CORS middleware, non-blocking Kafka emission, and structured error handling |
 | **ADR-003** | DevOps / Infrastructure | F-03, F-08, F-1.5 | `@devops` | **Approved** | Cross-platform JAVA_HOME discovery, persistent volumes, and CI workflow |
 
 ---
@@ -45,6 +46,26 @@
 - **Verification Evidence**:
   - `.venv/bin/python -m unittest tests/unit/test_serving.py` passes all 5 tests.
   - Clean syntax check across `deploy/cassandra/init.cql`, `src/adaptive_recommender/serving/repositories.py`, and `scripts/seed_cassandra.py`.
+
+---
+
+### [ADR-002] OpenAPI Pydantic Response Models, CORS Middleware, Non-Blocking Kafka Emission, and Structured Error Handling
+- **Author**: `@serving`
+- **Timestamp**: 2026-11-14T00:15:00Z
+- **Impacted Files**: `api/main.py`, `tests/unit/test_api.py`, `docs/decisions/SWARM_DECISION_LOG.md`
+- **Context & Problem**:
+  - **F-10**: Endpoints lacked explicit Pydantic response models, preventing OpenAPI documentation (`/docs`, `/openapi.json`) from declaring schemas and types for client code generation.
+  - **F-07**: Serving API lacked `CORSMiddleware` configuration with `ALLOWED_ORIGINS` support, blocking browser-based single-page apps and production frontends running outside the Vite reverse proxy from accessing endpoints.
+  - **F-13**: `/events` endpoint executed synchronous `producer.flush()` directly on the asyncio event loop thread, causing event loop thread starvation, request latency spikes, and head-of-line blocking under high ingestion throughput.
+  - **F-02**: Silent `except Exception: pass` swallowed errors during Kafka event emission and live session intent updates, returning HTTP 202 `accepted` even when downstream messaging or database updates failed.
+- **Decision & Changes Made**:
+  1. **OpenAPI Schema Generation (F-10)**: Defined explicit Pydantic response models: `HealthResponse`, `ProductItemResponse`, `ProductListResponse`, `EventAcceptedResponse`, `RecommendationItemResponse`, `RecommendationResponse`, and `ErrorResponse`. Bound `response_model=` and status code documentation across all API endpoints (`/health`, `/products`, `/products/{product_id}`, `/events`, `/recommendations/{user_id}`).
+  2. **CORS Middleware Support (F-07)**: Integrated `CORSMiddleware` with configurable `ALLOWED_ORIGINS` environment variable (defaulting to `*`, supporting comma-separated origin whitelists) with `allow_credentials=True`, `allow_methods=["*"]`, and `allow_headers=["*"]`. Added dedicated unit test coverage for preflight OPTIONS requests and cross-origin GET requests.
+  3. **Non-Blocking Kafka Ingestion (F-13)**: Eliminated inline `producer.flush()` inside the `/events` route. Offloaded Kafka event emission and synchronous repository session intent updates to worker threads via `asyncio.to_thread()`, preventing asyncio event loop starvation. Implemented graceful producer flushing on application shutdown via FastAPI `lifespan`.
+  4. **Structured Error Handling (F-02)**: Removed all bare `except Exception: pass` swallow blocks. Wrapped Kafka emission and session intent updates in structured error handlers returning appropriate HTTP status codes (HTTP 502 `STREAM_PUBLISH_FAILED`, HTTP 500 `INTENT_RECORDING_FAILED`) and actionable remediation fields (`code`, `message`, `fix`, `recovery`, `request_id`). Added a global unhandled `Exception` handler to ensure consistent JSON error envelopes.
+- **Verification Evidence**:
+  - `.venv/bin/python -m unittest tests/unit/test_api.py` passes all 16 tests (8 original contract tests + 8 new tests verifying OpenAPI schema generation, CORS headers, whitelist enforcement, asynchronous non-blocking Kafka emission, structured 502/500 error responses, and single-product retrieval).
+  - Full unit test suite `.venv/bin/python -m unittest discover tests/unit` passes 27/27 tests.
 
 ---
 
