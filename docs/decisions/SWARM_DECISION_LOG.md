@@ -10,6 +10,8 @@
 | ADR ID | Workstream / Domain | Finding Reference | Author | Status | Title |
 | :---: | :--- | :---: | :---: | :---: | :--- |
 | **ADR-000** | Governance | Plan Baseline | `@coordinator` | **Approved** | Swarm remediation plan and integration branch initialization |
+| **ADR-001** | Storage & Serving | F-01, F-05, F-12, F-16 | `@storage` | **Approved** | Cassandra query efficiency, tombstone elimination, and in-memory TTL caching |
+| **ADR-002** | Serving / API | F-02, F-07, F-10, F-13 | `@serving` | **Approved** | OpenAPI Pydantic response models, CORS middleware, non-blocking Kafka emission, and structured error handling |
 
 ---
 
@@ -23,3 +25,43 @@
   2. Established Wave-based multi-agent swarm delegation matrix.
   3. Formed central decision tracking repository in `docs/decisions/SWARM_DECISION_LOG.md` for cross-agent visibility.
 - **Verification Evidence**: `git branch --show-current` confirms branch isolation; unit test baseline established at 23 passing tests.
+
+---
+
+### [ADR-001] Cassandra Query Efficiency, Tombstone Elimination, and In-Memory TTL Caching
+- **Author**: `@storage`
+- **Timestamp**: 2026-11-13T23:45:00Z
+- **Impacted Files**: `deploy/cassandra/init.cql`, `src/adaptive_recommender/serving/repositories.py`, `scripts/seed_cassandra.py`
+- **Context & Problem**:
+  - **F-01**: `get_session_intents` executed full-cluster scans using `ALLOW FILTERING` when querying without `user_session`, causing severe partition scanning and timeout risks across distributed Cassandra nodes.
+  - **F-05**: Serving re-ranker called `get_product()` sequentially for up to N candidates per request, introducing O(N) database roundtrips and degrading recommendation latency under load.
+  - **F-12**: Fallback product retrieval in `get_products()` scanned arbitrary token ring partitions (`SELECT ... FROM product_stats LIMIT 200`), failing to retrieve true globally popular products deterministically.
+  - **F-16**: `session_intent` table lacked default TTL, accumulating unbounded tombstone markers during high-churn streaming event updates and degrading compaction performance.
+- **Decision & Changes Made**:
+  1. **Tombstone Elimination (F-16)**: Added `WITH default_time_to_live = 86400` to `session_intent` in `deploy/cassandra/init.cql` to automatically expire transient session intent data after 24 hours.
+  2. **Deterministic Global Popularity Table (F-12)**: Added dedicated `global_popularity` table with composite key `PRIMARY KEY ((bucket), rank)` clustered by `rank ASC` in `deploy/cassandra/init.cql`. Seeded top products into this table in `scripts/seed_cassandra.py` partitioned under `bucket = "global"`.
+  3. **Full-Cluster Scan Elimination (F-01)**: Removed `ALLOW FILTERING` from `CassandraServingRepository.get_session_intents`. Enforced safe query routing requiring `user_session` to satisfy the composite partition key `((user_id, user_session))`; safely returns empty list for queries lacking session context without touching the Cassandra cluster.
+  4. **In-Memory TTL Caching (F-05, F-12)**: Implemented monotonic in-memory TTL caching for `get_product()` and `get_products()` in `CassandraServingRepository`. Prevents O(N) sequential database roundtrips during re-ranking and serves hot product stats with zero network latency.
+- **Verification Evidence**:
+  - `.venv/bin/python -m unittest tests/unit/test_serving.py` passes all 5 tests.
+  - Clean syntax check across `deploy/cassandra/init.cql`, `src/adaptive_recommender/serving/repositories.py`, and `scripts/seed_cassandra.py`.
+
+---
+
+### [ADR-002] OpenAPI Pydantic Response Models, CORS Middleware, Non-Blocking Kafka Emission, and Structured Error Handling
+- **Author**: `@serving`
+- **Timestamp**: 2026-11-14T00:15:00Z
+- **Impacted Files**: `api/main.py`, `tests/unit/test_api.py`, `docs/decisions/SWARM_DECISION_LOG.md`
+- **Context & Problem**:
+  - **F-10**: Endpoints lacked explicit Pydantic response models, preventing OpenAPI documentation (`/docs`, `/openapi.json`) from declaring schemas and types for client code generation.
+  - **F-07**: Serving API lacked `CORSMiddleware` configuration with `ALLOWED_ORIGINS` support, blocking browser-based single-page apps and production frontends running outside the Vite reverse proxy from accessing endpoints.
+  - **F-13**: `/events` endpoint executed synchronous `producer.flush()` directly on the asyncio event loop thread, causing event loop thread starvation, request latency spikes, and head-of-line blocking under high ingestion throughput.
+  - **F-02**: Silent `except Exception: pass` swallowed errors during Kafka event emission and live session intent updates, returning HTTP 202 `accepted` even when downstream messaging or database updates failed.
+- **Decision & Changes Made**:
+  1. **OpenAPI Schema Generation (F-10)**: Defined explicit Pydantic response models: `HealthResponse`, `ProductItemResponse`, `ProductListResponse`, `EventAcceptedResponse`, `RecommendationItemResponse`, `RecommendationResponse`, and `ErrorResponse`. Bound `response_model=` and status code documentation across all API endpoints (`/health`, `/products`, `/products/{product_id}`, `/events`, `/recommendations/{user_id}`).
+  2. **CORS Middleware Support (F-07)**: Integrated `CORSMiddleware` with configurable `ALLOWED_ORIGINS` environment variable (defaulting to `*`, supporting comma-separated origin whitelists) with `allow_credentials=True`, `allow_methods=["*"]`, and `allow_headers=["*"]`. Added dedicated unit test coverage for preflight OPTIONS requests and cross-origin GET requests.
+  3. **Non-Blocking Kafka Ingestion (F-13)**: Eliminated inline `producer.flush()` inside the `/events` route. Offloaded Kafka event emission and synchronous repository session intent updates to worker threads via `asyncio.to_thread()`, preventing asyncio event loop starvation. Implemented graceful producer flushing on application shutdown via FastAPI `lifespan`.
+  4. **Structured Error Handling (F-02)**: Removed all bare `except Exception: pass` swallow blocks. Wrapped Kafka emission and session intent updates in structured error handlers returning appropriate HTTP status codes (HTTP 502 `STREAM_PUBLISH_FAILED`, HTTP 500 `INTENT_RECORDING_FAILED`) and actionable remediation fields (`code`, `message`, `fix`, `recovery`, `request_id`). Added a global unhandled `Exception` handler to ensure consistent JSON error envelopes.
+- **Verification Evidence**:
+  - `.venv/bin/python -m unittest tests/unit/test_api.py` passes all 16 tests (8 original contract tests + 8 new tests verifying OpenAPI schema generation, CORS headers, whitelist enforcement, asynchronous non-blocking Kafka emission, structured 502/500 error responses, and single-product retrieval).
+  - Full unit test suite `.venv/bin/python -m unittest discover tests/unit` passes 27/27 tests.
