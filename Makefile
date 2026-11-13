@@ -1,5 +1,19 @@
 PYTHON ?= .venv/bin/python
-JAVA_HOME ?= /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+JAVA_HOME ?= $(shell \
+	if [ -n "$$JAVA_HOME" ]; then echo "$$JAVA_HOME"; \
+	elif [ -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]; then echo "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"; \
+	elif [ -d "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home" ]; then echo "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home"; \
+	elif [ -d "/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]; then echo "/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"; \
+	elif [ -d "/usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home" ]; then echo "/usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home"; \
+	elif command -v /usr/libexec/java_home >/dev/null 2>&1 && /usr/libexec/java_home -v 17 >/dev/null 2>&1; then /usr/libexec/java_home -v 17; \
+	elif command -v /usr/libexec/java_home >/dev/null 2>&1 && /usr/libexec/java_home >/dev/null 2>&1; then /usr/libexec/java_home; \
+	elif [ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]; then echo "/usr/lib/jvm/java-17-openjdk-amd64"; \
+	elif [ -d "/usr/lib/jvm/java-17-openjdk-arm64" ]; then echo "/usr/lib/jvm/java-17-openjdk-arm64"; \
+	elif [ -d "/usr/lib/jvm/java-17-openjdk" ]; then echo "/usr/lib/jvm/java-17-openjdk"; \
+	elif [ -d "/usr/lib/jvm/default-java" ]; then echo "/usr/lib/jvm/default-java"; \
+	elif command -v javac >/dev/null 2>&1; then dirname $$(dirname $$(readlink -f $$(which javac) 2>/dev/null || realpath $$(which javac) 2>/dev/null || which javac)); \
+	elif command -v java >/dev/null 2>&1; then dirname $$(dirname $$(readlink -f $$(which java) 2>/dev/null || realpath $$(which java) 2>/dev/null || which java)); \
+	fi)
 
 RATE ?= 10
 
@@ -12,6 +26,7 @@ install:
 check:
 	$(PYTHON) --version
 	git diff --check
+	$(PYTHON) -m compileall -q src api tests scripts
 
 up:
 	docker compose up -d
