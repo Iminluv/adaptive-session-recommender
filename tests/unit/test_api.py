@@ -1,5 +1,13 @@
 """Unit and contract tests for FastAPI recommendation endpoints."""
 
+import sys
+from pathlib import Path
+
+# Ensure local src/ takes precedence for imports
+_SRC_DIR = str(Path(__file__).resolve().parent.parent.parent / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
 import unittest
 from unittest.mock import MagicMock
 from datetime import datetime, timezone
@@ -284,6 +292,73 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("fix", data)
         self.assertIn("recovery", data)
         self.assertIn("request_id", data)
+
+    def test_metrics_endpoint_prometheus_exposition(self) -> None:
+        """Verify Prometheus /metrics endpoint exports valid plain-text metrics (F-11)."""
+        # Execute several API requests
+        self.client.get("/health")
+        self.client.get("/products?limit=2")
+        self.client.get("/recommendations/user-1")
+
+        resp = self.client.get("/metrics")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("text/plain", resp.headers.get("content-type", ""))
+
+        body = resp.text
+        # Request counter metrics
+        self.assertIn("# HELP recommender_http_requests_total", body)
+        self.assertIn("# TYPE recommender_http_requests_total counter", body)
+        self.assertIn('recommender_http_requests_total{handler="/health",method="GET",status="200"}', body)
+        self.assertIn('recommender_http_requests_total{handler="/products",method="GET",status="200"}', body)
+        self.assertIn('recommender_http_requests_total{handler="/recommendations/{user_id}",method="GET",status="200"}', body)
+
+        # In-flight gauge
+        self.assertIn("# HELP recommender_http_requests_in_progress", body)
+        self.assertIn("# TYPE recommender_http_requests_in_progress gauge", body)
+
+        # Latency summary metrics
+        self.assertIn("# HELP recommender_http_request_duration_seconds", body)
+        self.assertIn("# TYPE recommender_http_request_duration_seconds summary", body)
+        self.assertIn('recommender_http_request_duration_seconds{quantile="0.5"}', body)
+        self.assertIn('recommender_http_request_duration_seconds{quantile="0.9"}', body)
+        self.assertIn('recommender_http_request_duration_seconds{quantile="0.99"}', body)
+        self.assertIn("recommender_http_request_duration_seconds_sum", body)
+        self.assertIn("recommender_http_request_duration_seconds_count", body)
+
+        # Storage health gauge
+        self.assertIn("# HELP recommender_storage_healthy", body)
+        self.assertIn("# TYPE recommender_storage_healthy gauge", body)
+        self.assertIn("recommender_storage_healthy 1", body)
+
+    def test_metrics_endpoint_storage_unhealthy(self) -> None:
+        """Verify Prometheus metrics reflects storage health = 0 when storage is down (F-11)."""
+        unhealthy_repo = MagicMock(wraps=self.repo)
+        unhealthy_repo.is_healthy.return_value = (False, "Connection refused")
+        app = create_app(repository=unhealthy_repo)
+        client = TestClient(app)
+
+        resp = client.get("/metrics")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("recommender_storage_healthy 0", resp.text)
+
+    def test_structured_json_logging(self) -> None:
+        """Verify structured JSON logging outputs valid JSON with expected fields (F-04)."""
+        import io
+        import json
+        from adaptive_recommender.common.logging import JSONFormatter, setup_logging
+
+        stream = io.StringIO()
+        logger = setup_logging(level="DEBUG", stream=stream, json_format=True, logger_name="test.observability")
+        logger.info("Test message", extra={"user_id": "user-42", "metric_val": 3.14})
+
+        output = stream.getvalue().strip()
+        record = json.loads(output)
+        self.assertEqual(record["message"], "Test message")
+        self.assertEqual(record["level"], "INFO")
+        self.assertEqual(record["logger"], "test.observability")
+        self.assertEqual(record["user_id"], "user-42")
+        self.assertEqual(record["extra"]["metric_val"], 3.14)
+        self.assertIn("timestamp", record)
 
 
 if __name__ == "__main__":

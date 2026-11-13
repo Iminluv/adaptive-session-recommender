@@ -13,6 +13,7 @@
 | **ADR-001** | Storage & Serving | F-01, F-05, F-12, F-16 | `@storage` | **Approved** | Cassandra query efficiency, tombstone elimination, and in-memory TTL caching |
 | **ADR-002** | Serving / API | F-02, F-07, F-10, F-13 | `@serving` | **Approved** | OpenAPI Pydantic response models, CORS middleware, non-blocking Kafka emission, and structured error handling |
 | **ADR-003** | DevOps / Infrastructure | F-03, F-08, F-1.5 | `@devops` | **Approved** | Cross-platform JAVA_HOME discovery, persistent volumes, and CI workflow |
+| **ADR-005** | Observability & Reliability | F-04, F-11, F-15 | `@observability` | **Approved** | Structured JSON logging, Prometheus metrics exposition, and DLQ reprocessing automation |
 
 ---
 
@@ -87,3 +88,24 @@
   - `make check` runs syntax compilation across `src`, `api`, `tests`, `scripts` and `git diff --check` cleanly with exit code 0.
   - `make test-unit` passes all 23 unit tests with auto-discovered `JAVA_HOME`.
   - `docker compose config` validates compose configuration with `cassandra-data` and `kafka-data` volume mounts.
+
+---
+
+### [ADR-005] Structured JSON Logging, Prometheus Metrics Exposition, and DLQ Reprocessing Automation
+- **Author**: `@observability`
+- **Timestamp**: 2026-11-14T01:50:00Z
+- **Impacted Files**: `src/adaptive_recommender/common/logging.py`, `api/main.py`, `scripts/reprocess_dlq.py`, `tests/unit/test_api.py`, `tests/unit/test_reprocess_dlq.py`, `docs/decisions/SWARM_DECISION_LOG.md`
+- **Context & Problem**:
+  - **F-04**: The project lacked structured logging standards, relying on ad-hoc print statements or default unstructured log formatters, complicating log parsing, log aggregation, and error tracing in production environments.
+  - **F-11**: The FastAPI serving layer lacked Prometheus-compatible operational metrics, offering no visibility into HTTP request rates, HTTP status codes, latency percentiles, in-flight requests, or underlying storage backend health.
+  - **F-15**: Dead-letter queue (DLQ) events routed to Kafka topic `ecommerce.dlq` had no tooling for inspection, automated validation, repair of salvageable schema/clock discrepancies, or controlled replay back into the active streaming ingestion topic.
+- **Decision & Changes Made**:
+  1. **Structured JSON Logging (F-04)**: Implemented `src/adaptive_recommender/common/logging.py` featuring `JSONFormatter`, `setup_logging()`, and `get_logger()`. Log records format as single-line JSON with ISO-8601 UTC timestamp, standard log level, logger name, message, exception stack traces, and arbitrary custom metadata passed via `extra={...}`.
+  2. **Prometheus Metrics Exposition (F-11)**: Added thread-safe `PrometheusMetrics` collector and endpoint `GET /metrics` in `api/main.py` serving Prometheus text exposition format (version 0.0.4). Implemented request lifecycle middleware tracking `recommender_http_requests_total` partitioned by HTTP method, handler path template, and status code; `recommender_http_requests_in_progress` gauge; `recommender_http_request_duration_seconds` summary with p50, p90, p99 quantiles, sum, and count; and dynamic `recommender_storage_healthy` gauge querying repository health at scrape time.
+  3. **DLQ Reprocessing & Diagnostic Utility (F-15)**: Created `scripts/reprocess_dlq.py` CLI utility with comprehensive diagnostic reporting, automated repair heuristics (schema_version defaulting, ingest_time clock skew alignment, negative price clamping, string-to-int ID coercion), dry-run inspection, offline file input/output mode, and Kafka replay production into `ecommerce.live`.
+- **Verification Evidence**:
+  - Unit test suite `.venv/bin/python -m unittest tests/unit/test_api.py` passes all 19 tests, verifying `/metrics` exposition format, quantile math, storage health gauge behavior, and structured JSON logging.
+  - New test suite `.venv/bin/python -m unittest tests/unit/test_reprocess_dlq.py` passes all 6 tests, verifying repair rules, classification percentages, and CLI file execution.
+  - Full unit test suite `.venv/bin/python -m unittest discover tests/unit` passes all 36 tests with 100% success.
+  - `scripts/reprocess_dlq.py --help` verified with exit code 0.
+  - `make check` passes clean syntax validation across all packages and `git diff --check`.
