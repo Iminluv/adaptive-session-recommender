@@ -48,9 +48,12 @@ def evaluate_ranked_predictions(
             continue
         seen = bool(row.get("target_seen_in_october", False))
         secondary = int(row.get("october_event_count") or 0) >= 5
+        is_purchase = row.get("event_type") == "purchase"
         groups = ["all", "seen_item" if seen else "cold_item"]
         if secondary:
             groups.append("active_5plus")
+        if is_purchase:
+            groups.append("purchase")
         for group in groups:
             out = cohorts[group]
             out["targets"] += 1
@@ -223,7 +226,7 @@ def rank_targets(targets: DataFrame, october: DataFrame, baselines: Mapping[str,
         F.col("adaptive_fallback"), F.transform(F.col("popularity_candidates"), lambda x: x["product_id"])
     ).otherwise(F.transform(F.slice(rerank, 1, K), lambda x: x["product_id"]))
     return rows.select(
-        "user_id", "user_session", "event_time", "target_product_id", "target_seen_in_october",
+        "user_id", "user_session", "event_time", "event_type", "target_product_id", "target_seen_in_october",
         "october_event_count", F.transform(F.col("popularity_candidates"), lambda x: x["product_id"]).alias("popularity"),
         F.transform(F.slice(F.col("als_candidates"), 1, K), lambda x: x["product_id"]).alias("als"),
         adaptive_ids.alias("adaptive"),
@@ -238,7 +241,7 @@ def run_evaluation(october: DataFrame, november: DataFrame, output: str | Path) 
     targets = november_targets(october, november)
     ranked = rank_targets(targets, october, baselines)
     records = (row.asDict(recursive=True) for row in ranked.select(
-        "target_product_id", "target_seen_in_october", "october_event_count",
+        "target_product_id", "target_seen_in_october", "october_event_count", "event_type",
         "popularity", "als", "adaptive", "adaptive_fallback"
     ).toLocalIterator())
     metrics = evaluate_ranked_predictions(records, k=K)

@@ -17,7 +17,7 @@ JAVA_HOME ?= $(shell \
 
 RATE ?= 10
 
-.PHONY: install check test-unit sample-fixture batch-sample api-sample api-run sample up down seed-cassandra replay-sample stream-sample ui-dev ui-build e2e-sample clean
+.PHONY: install check test-unit sample-fixture batch-sample api-sample api-run sample up down seed-cassandra replay-sample stream-sample ui-dev ui-build e2e-sample benchmark-batch benchmark-eval clean
 
 install:
 	python3 -m venv .venv
@@ -68,6 +68,12 @@ ui-build:
 
 e2e-sample:
 	JAVA_HOME=$(JAVA_HOME) PYTHONPATH=src:. $(PYTHON) scripts/run_g2_e2e.py
+
+benchmark-batch:
+	JAVA_HOME=$(JAVA_HOME) PYTHONPATH=src:. $(PYTHON) -m adaptive_recommender.batch.benchmark --csv data/raw/2019-Oct.csv --parquet data/generated/rees46_phase1/month=2019-10/user_hash_100 --output evidence/benchmarks
+
+benchmark-eval:
+	JAVA_HOME=$(JAVA_HOME) PYTHONPATH=src:. $(PYTHON) -m adaptive_recommender.evaluation.run --october data/generated/rees46_phase1/month=2019-10/user_hash_100 --november data/generated/rees46_phase1/month=2019-11/user_hash_100 --output data/generated/evaluation_phase3
 
 clean:
 	rm -rf data/generated/silver data/generated/gold data/generated/manifests data/generated/als_model data/checkpoints

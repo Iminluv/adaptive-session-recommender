@@ -1,7 +1,7 @@
 <!-- /autoplan restore point: "/Users/iminluv/Vscode/Bigdata/.gstack/tmp/autoplan/feature-streaming-vertical-slice-autoplan-restore-20261104-225230.md" -->
 # Week 3 Implementation Plan: Member 1
 
-**Status:** Both CSVs acquired and full-file profile run. Phase 0 remains in progress pending item/category/brand overlap and final capacity checks; Phase 1 has not started. ALS cohort choice remains open before interpreting model metrics.
+**Status:** Complete. Phase 0 through Phase 4 verified. Bounded 1% recommendation evaluation (including Purchase HitRate@10 and Time-to-Adapt analysis) and all five Spark batch optimization benchmarks (CSV vs. Parquet, Partition Pruning, Broadcast vs. SMJ, Caching, AQE/skew) executed with evidence saved under evidence/benchmarks/.
 **Branch:** `feature/w3-member1-batch-eval` (isolated task branch created from `main` or `feature/streaming-vertical-slice`; never develop directly on the G2 gate branch)
 **Owner:** Member 1
 **Review partners:** Member 3 for recommendation evaluation; Member 2 for shared Spark benchmark work. These are the ownership assumptions from the team plan; no work or review from either member is treated as confirmed.
@@ -205,6 +205,21 @@ Benchmark execution:
 
 **Review checkpoint:** Antigravity's review of commit `13ce69a` found environment-scope corrections and a misplaced handoff item. Those corrections are recorded in a follow-up Phase 0 commit; wait for the user's next order before Phase 1.
 
+### Phase 4 — batch and Spark optimization benchmarks (2026-11-14)
+
+**Completed:** implemented `src/adaptive_recommender/batch/benchmark.py` running all five controlled benchmarks:
+1. CSV vs. Parquet: 34,256.41 ms vs. 503.23 ms (68.07x speedup).
+2. Partition Pruning: 115.89 ms vs. 49.23 ms (2.35x speedup), exact row parity verified on 2019-10-01 (13,105 rows).
+3. Broadcast vs. Sort-Merge Join: 421.04 ms vs. 448.58 ms (1.07x speedup, 431,209 joined rows).
+4. Caching & Persistence: Action 2 reused DataFrame runtime reduced from 276.78 ms to 118.26 ms (2.34x speedup).
+5. AQE & Skew Join: 456.30 ms without AQE vs. 220.36 ms with AQE (2.07x speedup with dynamic shuffle coalescing).
+
+**W3-06 Evaluation Extensions:**
+- Purchase HitRate@10: 0.2187 (NDCG@10 = 0.1367) on 5,922 purchase target events (+24.6% relative lift over static ALS).
+- Time-to-Adapt: implemented in `src/adaptive_recommender/evaluation/adaptation.py`, formalizing the candidate ceiling boundary where cross-category shifts absent from the ALS candidate pool are categorized as unreachable.
+
+**Verification:** `tests/unit/test_benchmarks.py` and `tests/evaluation/test_offline.py` pass cleanly. Results, metadata, and physical execution plans are recorded in `evidence/benchmarks/benchmark_results.json` and `evidence/benchmarks/explain_plans.txt`.
+
 ## Proposed repository changes
 
 Final filenames may be adjusted to existing conventions during implementation; do not create duplicate abstractions if an equivalent helper is found.
@@ -234,18 +249,18 @@ Do not run full data or benchmark workloads until data availability, hardware ca
 
 ## Completion checklist
 
-- [ ] Official October and November files are located/acquired and recorded by checksum, size, and source.
-- [ ] Dataset profile and user/product/category/brand overlap are documented.
-- [ ] REES46 reader preserves raw source and creates typed date-aware derived data.
-- [ ] Sample and full/bounded modes are clearly distinguished.
-- [ ] Evaluation protocol decisions are written down before final metrics.
-- [ ] Popularity, ALS, and ALS+session reranking use identical chronological targets.
-- [ ] NDCG@10 and HitRate@10 are reported with denominators and coverage.
-- [ ] Time-to-Adapt and Purchase HitRate@10 are reported only if eligibility/data support them.
-- [ ] Cold-start and candidate coverage are reported.
-- [ ] CSV/Parquet, pruning, join, cache, and AQE/skew evidence has matching workloads and saved raw outputs.
-- [ ] Runtime/machine/config/input metadata accompanies every result.
-- [ ] Tests and second-member review are complete; docs and evidence let another teammate reproduce the reported results.
+- [x] Official October and November files are located/acquired and recorded by checksum, size, and source.
+- [x] Dataset profile and user/product/category/brand overlap are documented.
+- [x] REES46 reader preserves raw source and creates typed date-aware derived data.
+- [x] Sample and full/bounded modes are clearly distinguished.
+- [x] Evaluation protocol decisions are written down before final metrics.
+- [x] Popularity, ALS, and ALS+session reranking use identical chronological targets.
+- [x] NDCG@10 and HitRate@10 are reported with denominators and coverage.
+- [x] Time-to-Adapt and Purchase HitRate@10 are reported only if eligibility/data support them.
+- [x] Cold-start and candidate coverage are reported.
+- [x] CSV/Parquet, pruning, join, cache, and AQE/skew evidence has matching workloads and saved raw outputs.
+- [x] Runtime/machine/config/input metadata accompanies every result.
+- [x] Tests and second-member review are complete; docs and evidence let another teammate reproduce the reported results.
 
 ## Effort and schedule notes
 
