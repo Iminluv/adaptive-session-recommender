@@ -1,0 +1,167 @@
+======================================================================
+SPARK PHYSICAL EXECUTION EXPLAIN PLANS - WEEK 3 BENCHMARKS (W3-07, W3-08)
+Generated at: 2026-11-14T03:53:05.035261+00:00
+======================================================================
+
+
+### EXPERIMENT: csv_vs_parquet (Task W3-07)
+
+--- Plan for variant: csv ---
+AdaptiveSparkPlan isFinalPlan=true
++- == Final Plan ==
+   *(2) HashAggregate(keys=[category_code#26, event_type#23], functions=[count(1), avg(price#71)], output=[category_code#26, event_type#23, event_count#130L, avg_price#132])
+   +- AQEShuffleRead coalesced
+      +- ShuffleQueryStage 0
+         +- Exchange hashpartitioning(category_code#26, event_type#23, 32), ENSURE_REQUIREMENTS, [plan_id=31]
+            +- *(1) HashAggregate(keys=[category_code#26, event_type#23], functions=[partial_count(1), partial_avg(price#71)], output=[category_code#26, event_type#23, count#140L, sum#141, count#142L])
+               +- *(1) Project [event_type#23, category_code#26, cast(price#28 as double) AS price#71]
+                  +- *(1) Filter ((gettimestamp(event_time#22, yyyy-MM-dd HH:mm:ss z, TimestampType, Some(UTC), false) >= 2019-10-01 00:00:00) AND (gettimestamp(event_time#22, yyyy-MM-dd HH:mm:ss z, TimestampType, Some(UTC), false) < 2019-10-08 00:00:00))
+                     +- FileScan csv [event_time#22,event_type#23,category_code#26,price#28] Batched: false, DataFilters: [(gettimestamp(event_time#22, yyyy-MM-dd HH:mm:ss z, TimestampType, Some(UTC), false) >= 2019-10-..., Format: CSV, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/raw/2019-Oct.csv], PartitionFilters: [], PushedFilters: [], ReadSchema: struct<event_time:string,event_type:string,category_code:string,price:string>
++- == Initial Plan ==
+   HashAggregate(keys=[category_code#26, event_type#23], functions=[count(1), avg(price#71)], output=[category_code#26, event_type#23, event_count#130L, avg_price#132])
+   +- Exchange hashpartitioning(category_code#26, event_type#23, 32), ENSURE_REQUIREMENTS, [plan_id=15]
+      +- HashAggregate(keys=[category_code#26, event_type#23], functions=[partial_count(1), partial_avg(price#71)], output=[category_code#26, event_type#23, count#140L, sum#141, count#142L])
+         +- Project [event_type#23, category_code#26, cast(price#28 as double) AS price#71]
+            +- Filter ((gettimestamp(event_time#22, yyyy-MM-dd HH:mm:ss z, TimestampType, Some(UTC), false) >= 2019-10-01 00:00:00) AND (gettimestamp(event_time#22, yyyy-MM-dd HH:mm:ss z, TimestampType, Some(UTC), false) < 2019-10-08 00:00:00))
+               +- FileScan csv [event_time#22,event_type#23,category_code#26,price#28] Batched: false, DataFilters: [(gettimestamp(event_time#22, yyyy-MM-dd HH:mm:ss z, TimestampType, Some(UTC), false) >= 2019-10-..., Format: CSV, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/raw/2019-Oct.csv], PartitionFilters: [], PushedFilters: [], ReadSchema: struct<event_time:string,event_type:string,category_code:string,price:string>
+
+
+--- Plan for variant: parquet ---
+AdaptiveSparkPlan isFinalPlan=true
++- == Final Plan ==
+   *(2) HashAggregate(keys=[category_code#155, event_type#152], functions=[count(1), avg(price#157)], output=[category_code#155, event_type#152, event_count#186L, avg_price#188])
+   +- AQEShuffleRead coalesced
+      +- ShuffleQueryStage 0
+         +- Exchange hashpartitioning(category_code#155, event_type#152, 32), ENSURE_REQUIREMENTS, [plan_id=87]
+            +- *(1) HashAggregate(keys=[category_code#155, event_type#152], functions=[partial_count(1), partial_avg(price#157)], output=[category_code#155, event_type#152, count#196L, sum#197, count#198L])
+               +- *(1) Project [event_type#152, category_code#155, price#157]
+                  +- *(1) Filter ((isnotnull(event_time#151) AND (event_time#151 >= 2019-10-01 00:00:00)) AND (event_time#151 < 2019-10-08 00:00:00))
+                     +- *(1) ColumnarToRow
+                        +- FileScan parquet [event_time#151,event_type#152,category_code#155,price#157,event_date#161] Batched: true, DataFilters: [isnotnull(event_time#151), (event_time#151 >= 2019-10-01 00:00:00), (event_time#151 < 2019-10-08..., Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(event_time), GreaterThanOrEqual(event_time,2019-10-01 07:00:00.0), LessThan(event_time..., ReadSchema: struct<event_time:timestamp,event_type:string,category_code:string,price:double>
++- == Initial Plan ==
+   HashAggregate(keys=[category_code#155, event_type#152], functions=[count(1), avg(price#157)], output=[category_code#155, event_type#152, event_count#186L, avg_price#188])
+   +- Exchange hashpartitioning(category_code#155, event_type#152, 32), ENSURE_REQUIREMENTS, [plan_id=65]
+      +- HashAggregate(keys=[category_code#155, event_type#152], functions=[partial_count(1), partial_avg(price#157)], output=[category_code#155, event_type#152, count#196L, sum#197, count#198L])
+         +- Project [event_type#152, category_code#155, price#157]
+            +- Filter ((isnotnull(event_time#151) AND (event_time#151 >= 2019-10-01 00:00:00)) AND (event_time#151 < 2019-10-08 00:00:00))
+               +- FileScan parquet [event_time#151,event_type#152,category_code#155,price#157,event_date#161] Batched: true, DataFilters: [isnotnull(event_time#151), (event_time#151 >= 2019-10-01 00:00:00), (event_time#151 < 2019-10-08..., Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(event_time), GreaterThanOrEqual(event_time,2019-10-01 07:00:00.0), LessThan(event_time..., ReadSchema: struct<event_time:timestamp,event_type:string,category_code:string,price:double>
+
+
+### EXPERIMENT: partition_pruning (Task W3-07)
+
+--- Plan for variant: unpruned_timestamp_range ---
+*(1) Filter ((isnotnull(event_time#203) AND (event_time#203 >= 2019-10-01 00:00:00)) AND (event_time#203 < 2019-10-02 00:00:00))
++- *(1) ColumnarToRow
+   +- FileScan parquet [event_time#203,event_type#204,product_id#205L,category_id#206L,category_code#207,brand#208,price#209,user_id#210,user_session#211,source_month#212,event_date#213] Batched: true, DataFilters: [isnotnull(event_time#203), (event_time#203 >= 2019-10-01 00:00:00), (event_time#203 < 2019-10-02..., Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(event_time), GreaterThanOrEqual(event_time,2019-10-01 07:00:00.0), LessThan(event_time..., ReadSchema: struct<event_time:timestamp,event_type:string,product_id:bigint,category_id:bigint,category_code:...
+
+
+--- Plan for variant: pruned_event_date ---
+*(1) ColumnarToRow
++- FileScan parquet [event_time#203,event_type#204,product_id#205L,category_id#206L,category_code#207,brand#208,price#209,user_id#210,user_session#211,source_month#212,event_date#213] Batched: true, DataFilters: [], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [isnotnull(event_date#213), (event_date#213 = 2019-10-01)], PushedFilters: [], ReadSchema: struct<event_time:timestamp,event_type:string,product_id:bigint,category_id:bigint,category_code:...
+
+
+### EXPERIMENT: join_strategy (Task W3-08)
+
+--- Plan for variant: broadcast_join ---
+AdaptiveSparkPlan isFinalPlan=false
++- Project [user_id#7, product_id#2L, product_category#270, interaction_count#274L]
+   +- BroadcastHashJoin [product_id#2L], [product_id#285L], Inner, BuildRight, false
+      :- Project [product_id#2L, user_id#7]
+      :  +- Filter isnotnull(product_id#2L)
+      :     +- FileScan parquet [product_id#2L,user_id#7,event_date#10] Batched: true, DataFilters: [isnotnull(product_id#2L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint,user_id:string>
+      +- BroadcastExchange HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=475]
+         +- SortAggregate(key=[product_id#285L], functions=[first(category_code#287, true), count(1)], output=[product_id#285L, product_category#270, interaction_count#274L])
+            +- Sort [product_id#285L ASC NULLS FIRST], false, 0
+               +- Exchange hashpartitioning(product_id#285L, 32), ENSURE_REQUIREMENTS, [plan_id=471]
+                  +- SortAggregate(key=[product_id#285L], functions=[partial_first(category_code#287, true), partial_count(1)], output=[product_id#285L, first#326, valueSet#327, count#328L])
+                     +- Sort [product_id#285L ASC NULLS FIRST], false, 0
+                        +- Project [product_id#285L, category_code#287]
+                           +- Filter isnotnull(product_id#285L)
+                              +- FileScan parquet [product_id#285L,category_code#287,event_date#293] Batched: true, DataFilters: [isnotnull(product_id#285L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint,category_code:string>
+
+
+--- Plan for variant: sort_merge_join ---
+AdaptiveSparkPlan isFinalPlan=false
++- Project [user_id#7, product_id#2L, product_category#270, interaction_count#274L]
+   +- SortMergeJoin [product_id#2L], [product_id#331L], Inner
+      :- Sort [product_id#2L ASC NULLS FIRST], false, 0
+      :  +- Exchange hashpartitioning(product_id#2L, 32), ENSURE_REQUIREMENTS, [plan_id=756]
+      :     +- Project [product_id#2L, user_id#7]
+      :        +- Filter isnotnull(product_id#2L)
+      :           +- FileScan parquet [product_id#2L,user_id#7,event_date#10] Batched: true, DataFilters: [isnotnull(product_id#2L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint,user_id:string>
+      +- SortAggregate(key=[product_id#331L], functions=[first(category_code#333, true), count(1)], output=[product_id#331L, product_category#270, interaction_count#274L])
+         +- Sort [product_id#331L ASC NULLS FIRST], false, 0
+            +- Exchange hashpartitioning(product_id#331L, 32), ENSURE_REQUIREMENTS, [plan_id=751]
+               +- SortAggregate(key=[product_id#331L], functions=[partial_first(category_code#333, true), partial_count(1)], output=[product_id#331L, first#371, valueSet#372, count#328L])
+                  +- Sort [product_id#331L ASC NULLS FIRST], false, 0
+                     +- Project [product_id#331L, category_code#333]
+                        +- Filter isnotnull(product_id#331L)
+                           +- FileScan parquet [product_id#331L,category_code#333,event_date#339] Batched: true, DataFilters: [isnotnull(product_id#331L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint,category_code:string>
+
+
+### EXPERIMENT: caching (Task W3-08)
+
+### EXPERIMENT: aqe (Task W3-08)
+
+--- Plan for variant: aqe_disabled ---
+*(4) HashAggregate(keys=[category_code#4], functions=[count(1), sum(stats_count#713L)], output=[category_code#4, cat_count#753L, total_stats#755L])
++- Exchange hashpartitioning(category_code#4, 32), ENSURE_REQUIREMENTS, [plan_id=1073]
+   +- *(3) HashAggregate(keys=[category_code#4], functions=[partial_count(1), partial_sum(stats_count#713L)], output=[category_code#4, count#761L, sum#762L])
+      +- *(3) Project [category_code#4, stats_count#713L]
+         +- *(3) BroadcastHashJoin [product_id#2L], [product_id#718L], Inner, BuildRight, false
+            :- *(3) Project [product_id#2L, category_code#4]
+            :  +- *(3) Filter isnotnull(product_id#2L)
+            :     +- *(3) ColumnarToRow
+            :        +- FileScan parquet [product_id#2L,category_code#4,event_date#10] Batched: true, DataFilters: [isnotnull(product_id#2L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint,category_code:string>
+            +- BroadcastExchange HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1067]
+               +- *(2) HashAggregate(keys=[product_id#718L], functions=[count(1)], output=[product_id#718L, stats_count#713L])
+                  +- Exchange hashpartitioning(product_id#718L, 32), ENSURE_REQUIREMENTS, [plan_id=1063]
+                     +- *(1) HashAggregate(keys=[product_id#718L], functions=[partial_count(1)], output=[product_id#718L, count#764L])
+                        +- *(1) Project [product_id#718L]
+                           +- *(1) Filter isnotnull(product_id#718L)
+                              +- *(1) ColumnarToRow
+                                 +- FileScan parquet [product_id#718L,event_date#726] Batched: true, DataFilters: [isnotnull(product_id#718L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint>
+
+
+--- Plan for variant: aqe_enabled ---
+AdaptiveSparkPlan isFinalPlan=true
++- == Final Plan ==
+   *(4) HashAggregate(keys=[category_code#4], functions=[count(1), sum(stats_count#713L)], output=[category_code#4, cat_count#803L, total_stats#805L])
+   +- AQEShuffleRead coalesced
+      +- ShuffleQueryStage 2
+         +- Exchange hashpartitioning(category_code#4, 32), ENSURE_REQUIREMENTS, [plan_id=1312]
+            +- *(3) HashAggregate(keys=[category_code#4], functions=[partial_count(1), partial_sum(stats_count#713L)], output=[category_code#4, count#811L, sum#812L])
+               +- *(3) Project [category_code#4, stats_count#713L]
+                  +- *(3) BroadcastHashJoin [product_id#2L], [product_id#768L], Inner, BuildRight, false
+                     :- *(3) Project [product_id#2L, category_code#4]
+                     :  +- *(3) Filter isnotnull(product_id#2L)
+                     :     +- *(3) ColumnarToRow
+                     :        +- FileScan parquet [product_id#2L,category_code#4,event_date#10] Batched: true, DataFilters: [isnotnull(product_id#2L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint,category_code:string>
+                     +- BroadcastQueryStage 1
+                        +- BroadcastExchange HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1256]
+                           +- *(2) HashAggregate(keys=[product_id#768L], functions=[count(1)], output=[product_id#768L, stats_count#713L])
+                              +- AQEShuffleRead coalesced
+                                 +- ShuffleQueryStage 0
+                                    +- Exchange hashpartitioning(product_id#768L, 32), ENSURE_REQUIREMENTS, [plan_id=1195]
+                                       +- *(1) HashAggregate(keys=[product_id#768L], functions=[partial_count(1)], output=[product_id#768L, count#764L])
+                                          +- *(1) Project [product_id#768L]
+                                             +- *(1) Filter isnotnull(product_id#768L)
+                                                +- *(1) ColumnarToRow
+                                                   +- FileScan parquet [product_id#768L,event_date#776] Batched: true, DataFilters: [isnotnull(product_id#768L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint>
++- == Initial Plan ==
+   HashAggregate(keys=[category_code#4], functions=[count(1), sum(stats_count#713L)], output=[category_code#4, cat_count#803L, total_stats#805L])
+   +- Exchange hashpartitioning(category_code#4, 32), ENSURE_REQUIREMENTS, [plan_id=1157]
+      +- HashAggregate(keys=[category_code#4], functions=[partial_count(1), partial_sum(stats_count#713L)], output=[category_code#4, count#811L, sum#812L])
+         +- Project [category_code#4, stats_count#713L]
+            +- BroadcastHashJoin [product_id#2L], [product_id#768L], Inner, BuildRight, false
+               :- Project [product_id#2L, category_code#4]
+               :  +- Filter isnotnull(product_id#2L)
+               :     +- FileScan parquet [product_id#2L,category_code#4,event_date#10] Batched: true, DataFilters: [isnotnull(product_id#2L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint,category_code:string>
+               +- BroadcastExchange HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1152]
+                  +- HashAggregate(keys=[product_id#768L], functions=[count(1)], output=[product_id#768L, stats_count#713L])
+                     +- Exchange hashpartitioning(product_id#768L, 32), ENSURE_REQUIREMENTS, [plan_id=1149]
+                        +- HashAggregate(keys=[product_id#768L], functions=[partial_count(1)], output=[product_id#768L, count#764L])
+                           +- Project [product_id#768L]
+                              +- Filter isnotnull(product_id#768L)
+                                 +- FileScan parquet [product_id#768L,event_date#776] Batched: true, DataFilters: [isnotnull(product_id#768L)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/iminluv/Vscode/Bigdata/data/generated/rees46_phase1/month=..., PartitionFilters: [], PushedFilters: [IsNotNull(product_id)], ReadSchema: struct<product_id:bigint>
+

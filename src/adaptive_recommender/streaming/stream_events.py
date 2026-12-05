@@ -9,15 +9,149 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
-from pyspark.sql import SparkSession, functions as F, types as T
+from pyspark.sql import DataFrame, SparkSession, functions as F, types as T
 
 from adaptive_recommender.batch.run_sample import EVENT_SCHEMA, EVENT_TYPES
 from adaptive_recommender.streaming.session_intent import (
     compute_session_intent,
     write_session_intent_to_cassandra,
 )
+
+
+def _ensure_pyspark_python() -> None:
+    """Ensure Spark workers and driver execute under the same Python interpreter."""
+    if "PYSPARK_PYTHON" not in os.environ:
+        os.environ["PYSPARK_PYTHON"] = sys.executable
+    if "PYSPARK_DRIVER_PYTHON" not in os.environ:
+        os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+
+
+def _send_dlq_partition(
+    rows: Iterable[Any],
+    bootstrap_servers: str,
+    dlq_topic: str,
+    batch_size: int = 16384,
+    linger_ms: int = 10,
+    producer: Any | None = None,
+    raise_on_error: bool = False,
+) -> int:
+    """Worker-level execution routing a partition of invalid events to Kafka DLQ."""
+    iterator = iter(rows)
+    first = next(iterator, None)
+    if first is None:
+        return 0
+
+    def iter_all():
+        yield first
+        yield from iterator
+
+    close_producer_at_exit = False
+    if producer is None:
+        try:
+            from kafka import KafkaProducer
+        except ImportError:
+            print("kafka-python not available on worker, skipping DLQ publish", file=sys.stderr)
+            return 0
+
+        servers = [s.strip() for s in bootstrap_servers.split(",") if s.strip()]
+        try:
+            producer = KafkaProducer(
+                bootstrap_servers=servers,
+                key_serializer=lambda k: k.encode("utf-8") if k else None,
+                value_serializer=lambda v: json.dumps(v, default=str).encode("utf-8"),
+                batch_size=batch_size,
+                linger_ms=linger_ms,
+                request_timeout_ms=3000,
+                max_block_ms=3000,
+            )
+            close_producer_at_exit = True
+        except Exception as exc:
+            print(f"Warning: Worker DLQ KafkaProducer init error ({bootstrap_servers}): {exc}", file=sys.stderr)
+            if raise_on_error:
+                raise
+            return 0
+
+    part_count = 0
+    try:
+        for row in iter_all():
+            row_dict = row.asDict() if hasattr(row, "asDict") else dict(row)
+            key = str(row_dict.get("event_id") or "")
+            producer.send(dlq_topic, key=key, value=row_dict)
+            part_count += 1
+        producer.flush()
+    except Exception as exc:
+        print(f"Warning: DLQ worker send error: {exc}", file=sys.stderr)
+        if raise_on_error:
+            raise
+    finally:
+        if close_producer_at_exit and producer is not None:
+            try:
+                producer.close()
+            except Exception:
+                pass
+
+    return part_count
+
+
+def process_dlq_microbatch(
+    dlq_batch_df: DataFrame,
+    batch_id: int,
+    bootstrap_servers: str = "localhost:9092",
+    dlq_topic: str = "ecommerce.dlq",
+    batch_size: int = 16384,
+    linger_ms: int = 10,
+    use_native_kafka: bool = False,
+    raise_on_error: bool = False,
+) -> int:
+    """Route invalid micro-batch events to Kafka DLQ without driver .collect()."""
+    if dlq_batch_df.isEmpty():
+        return 0
+
+    if not dlq_topic:
+        return 0
+
+    if use_native_kafka:
+        try:
+            (
+                dlq_batch_df.select(
+                    F.col("event_id").cast("string").alias("key"),
+                    F.to_json(F.struct("*")).alias("value"),
+                )
+                .write.format("kafka")
+                .option("kafka.bootstrap.servers", bootstrap_servers)
+                .option("topic", dlq_topic)
+                .save()
+            )
+            return dlq_batch_df.count()
+        except Exception as exc:
+            print(f"Notice: Native Kafka DLQ sink unavailable ({exc}), falling back to parallel partition writer.", file=sys.stderr)
+
+    try:
+        from kafka import KafkaProducer
+    except ImportError:
+        print("kafka-python not available, skipping DLQ routing", file=sys.stderr)
+        return 0
+
+    _ensure_pyspark_python()
+
+    sc = dlq_batch_df.sparkSession.sparkContext
+    records_routed_accum = sc.accumulator(0)
+
+    def write_partition(partition_iter: Iterable[Any]) -> None:
+        count = _send_dlq_partition(
+            rows=partition_iter,
+            bootstrap_servers=bootstrap_servers,
+            dlq_topic=dlq_topic,
+            batch_size=batch_size,
+            linger_ms=linger_ms,
+            raise_on_error=raise_on_error,
+        )
+        records_routed_accum.add(count)
+
+    dlq_batch_df.rdd.foreachPartition(write_partition)
+    return records_routed_accum.value
 
 
 def run_stream_pipeline(
@@ -53,6 +187,8 @@ def run_stream_pipeline(
         admin.close()
     except Exception as exc:
         print(f"Notice: Kafka topic pre-creation: {exc}", file=sys.stderr)
+
+    _ensure_pyspark_python()
 
     spark = (
         SparkSession.builder.appName("adaptive-recommender-stream-events")
@@ -135,29 +271,18 @@ def run_stream_pipeline(
         .option("checkpointLocation", str(Path(checkpoint_dir) / "intent"))
     )
 
-    # Also route invalid events to DLQ
-    def process_dlq_microbatch(dlq_batch_df: DataFrame, batch_id: int) -> None:
-        if dlq_batch_df.isEmpty():
-            return
-        try:
-            from kafka import KafkaProducer
-
-            producer = KafkaProducer(
-                bootstrap_servers=[s.strip() for s in bootstrap_servers.split(",")],
-                key_serializer=lambda k: k.encode("utf-8") if k else None,
-                value_serializer=lambda v: json.dumps(v, default=str).encode("utf-8"),
-            )
-            for row in dlq_batch_df.collect():
-                row_dict = row.asDict()
-                producer.send(dlq_topic, key=str(row_dict.get("event_id") or ""), value=row_dict)
-                processed_counts["invalid"] += 1
-            producer.flush()
-            producer.close()
-        except Exception as exc:
-            print(f"Warning: DLQ producer error: {exc}", file=sys.stderr)
+    # Also route invalid events to DLQ without collecting to driver
+    def process_dlq_microbatch_handler(dlq_batch_df: DataFrame, batch_id: int) -> None:
+        count = process_dlq_microbatch(
+            dlq_batch_df=dlq_batch_df,
+            batch_id=batch_id,
+            bootstrap_servers=bootstrap_servers,
+            dlq_topic=dlq_topic,
+        )
+        processed_counts["invalid"] += count
 
     dlq_query_builder = (
-        invalid_events.writeStream.foreachBatch(process_dlq_microbatch)
+        invalid_events.writeStream.foreachBatch(process_dlq_microbatch_handler)
         .option("checkpointLocation", str(Path(checkpoint_dir) / "dlq"))
     )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -247,12 +248,16 @@ class CassandraServingRepository(BaseServingRepository):
         host: str = "localhost",
         port: int = 9042,
         keyspace: str = "ecommerce",
+        product_cache_ttl: float = 300.0,
     ) -> None:
         self.host = host
         self.port = port
         self.keyspace = keyspace
+        self.product_cache_ttl = product_cache_ttl
         self._cluster = None
         self._session = None
+        self._product_cache: dict[int, tuple[ProductStat | None, float]] = {}
+        self._top_products_cache: tuple[list[ProductStat], float] | None = None
         self._connect()
 
     def _connect(self) -> None:
@@ -288,10 +293,45 @@ class CassandraServingRepository(BaseServingRepository):
             return []
 
     def get_products(self, limit: int = 20) -> list[ProductStat]:
+        now = time.monotonic()
+        if self._top_products_cache is not None:
+            cached_prods, expire_at = self._top_products_cache
+            if now < expire_at and len(cached_prods) >= limit:
+                return cached_prods[:limit]
+
         if self._session is None:
             self._connect()
         if self._session is None:
             return []
+
+        # 1. Query dedicated global_popularity table clustered by rank (F-12)
+        try:
+            fetch_limit = max(limit, 100)
+            stmt = self._session.prepare(
+                "SELECT product_id, category_code, brand, event_count, unique_users, average_price, popularity_score FROM global_popularity WHERE bucket = ? LIMIT ?"
+            )
+            rows = list(self._session.execute(stmt, ("global", fetch_limit)))
+            if rows:
+                prods = [
+                    ProductStat(
+                        product_id=r.product_id,
+                        category_code=r.category_code,
+                        brand=r.brand,
+                        event_count=r.event_count or 0,
+                        unique_users=r.unique_users or 0,
+                        average_price=r.average_price,
+                        popularity_score=r.popularity_score or 0.0,
+                    )
+                    for r in rows
+                ]
+                self._top_products_cache = (prods, now + self.product_cache_ttl)
+                for p in prods:
+                    self._product_cache[p.product_id] = (p, now + self.product_cache_ttl)
+                return prods[:limit]
+        except Exception:
+            pass
+
+        # 2. Fallback to product_stats table if global_popularity is not present
         try:
             rows = self._session.execute(
                 "SELECT product_id, category_code, brand, event_count, unique_users, average_price, popularity_score FROM product_stats LIMIT 200"
@@ -309,11 +349,20 @@ class CassandraServingRepository(BaseServingRepository):
                 for r in rows
             ]
             prods.sort(key=lambda p: (-p.popularity_score, -p.event_count, p.product_id))
+            self._top_products_cache = (prods, now + self.product_cache_ttl)
+            for p in prods:
+                self._product_cache[p.product_id] = (p, now + self.product_cache_ttl)
             return prods[:limit]
         except Exception:
             return []
 
     def get_product(self, product_id: int) -> ProductStat | None:
+        now = time.monotonic()
+        if product_id in self._product_cache:
+            cached_stat, expire_at = self._product_cache[product_id]
+            if now < expire_at:
+                return cached_stat
+
         if self._session is None:
             self._connect()
         if self._session is None:
@@ -324,8 +373,9 @@ class CassandraServingRepository(BaseServingRepository):
             )
             row = self._session.execute(stmt, (product_id,)).one()
             if not row:
+                self._product_cache[product_id] = (None, now + min(self.product_cache_ttl, 30.0))
                 return None
-            return ProductStat(
+            stat = ProductStat(
                 product_id=row.product_id,
                 category_code=row.category_code,
                 brand=row.brand,
@@ -334,26 +384,29 @@ class CassandraServingRepository(BaseServingRepository):
                 average_price=row.average_price,
                 popularity_score=row.popularity_score or 0.0,
             )
+            if len(self._product_cache) > 10000:
+                self._product_cache = {
+                    k: v for k, v in self._product_cache.items() if v[1] > now
+                }
+            self._product_cache[product_id] = (stat, now + self.product_cache_ttl)
+            return stat
         except Exception:
             return None
 
     def get_session_intents(self, user_id: str, user_session: str | None = None) -> list[SessionIntent]:
+        if not user_session or not user_session.strip():
+            # Session intent queries require user_session to satisfy composite partition key ((user_id, user_session))
+            # and avoid cluster-wide full table scans with ALLOW FILTERING (F-01).
+            return []
         if self._session is None:
             self._connect()
         if self._session is None:
             return []
         try:
-            if user_session and user_session.strip():
-                stmt = self._session.prepare(
-                    "SELECT user_id, user_session, category_code, intent_score FROM session_intent WHERE user_id = ? AND user_session = ?"
-                )
-                rows = self._session.execute(stmt, (user_id, user_session.strip()))
-            else:
-                stmt_user = self._session.prepare(
-                    "SELECT user_id, user_session, category_code, intent_score FROM session_intent WHERE user_id = ? ALLOW FILTERING"
-                )
-                rows = self._session.execute(stmt_user, (user_id,))
-
+            stmt = self._session.prepare(
+                "SELECT user_id, user_session, category_code, intent_score FROM session_intent WHERE user_id = ? AND user_session = ?"
+            )
+            rows = self._session.execute(stmt, (user_id, user_session.strip()))
             return [
                 SessionIntent(
                     user_id=r.user_id,

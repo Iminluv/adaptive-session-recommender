@@ -4,10 +4,12 @@ This repository contains a university Big Data and Storage project. The contribu
 
 Start with:
 
-1. [Project Rulebook](CONTRIBUTING.md): global branch, commit, review, merge, data, testing, deployment, security, and handoff rules.
-2. [Approved Design](docs/designs/adaptive-session-aware-recommender.md): goals, architecture, constraints, and decisions.
-3. [Plan1A Implementation Plan](docs/implementation-plan-plan1a.md): implementation waves, contracts, commands, tests, and acceptance gates.
-4. [Deferred Work](TODOS.md): intentionally postponed scope.
+1. [Quickstart & Feature Guide](QUICKSTART_GUIDE.md): step-by-step instructions to test and observe every feature locally.
+2. [Project Rulebook](CONTRIBUTING.md): global branch, commit, review, merge, data, testing, deployment, security, and handoff rules.
+3. [Approved Design](docs/designs/adaptive-session-aware-recommender.md): goals, architecture, constraints, and decisions.
+4. [Plan1A Implementation Plan](docs/implementation-plan-plan1a.md): implementation waves, contracts, commands, tests, and acceptance gates.
+5. [Swarm Decision Log](docs/decisions/SWARM_DECISION_LOG.md): architectural decision records (ADR-000 to ADR-005).
+6. [Deferred Work](TODOS.md): intentionally postponed scope.
 
 ## Current state
 
